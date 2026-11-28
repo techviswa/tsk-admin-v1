@@ -15,7 +15,7 @@ import time
 from typing import Optional
 from urllib.parse import quote
 
-from cryptography.fernet import Fernet, InvalidToken
+from cryptography.fernet import Fernet, InvalidToken, MultiFernet
 
 STEP_SECONDS = 30
 DIGITS = 6
@@ -65,9 +65,25 @@ def provisioning_uri(secret_b32: str, account: str, issuer: str = ISSUER) -> str
     return f"otpauth://totp/{label}?secret={secret_b32}&issuer={quote(issuer)}&algorithm=SHA1&digits={DIGITS}&period={STEP_SECONDS}"
 
 
-def _fernet() -> Fernet:
-    material = os.environ.get("MFA_ENCRYPTION_KEY") or os.environ.get("JWT_SECRET") or "dev-only-mfa-key"
+def _fernet_for(material: str) -> Fernet:
     return Fernet(base64.urlsafe_b64encode(hashlib.sha256(material.encode("utf-8")).digest()))
+
+
+def _key_materials() -> list:
+    """Encryption key first, then keys that may have encrypted existing secrets.
+
+    MFA_ENCRYPTION_KEY should be set on its own so rotating JWT_SECRET (which signs sessions) cannot make
+    every enrolled authenticator unreadable. JWT_SECRET stays a decryption fallback because secrets enrolled
+    before MFA_ENCRYPTION_KEY existed were encrypted with it; MFA_PREVIOUS_KEYS (comma-separated) keeps
+    older MFA keys readable during a rotation."""
+    previous = [item.strip() for item in os.environ.get("MFA_PREVIOUS_KEYS", "").split(",") if item.strip()]
+    materials = [os.environ.get("MFA_ENCRYPTION_KEY", "").strip(), os.environ.get("JWT_SECRET", "").strip(), *previous]
+    unique = list(dict.fromkeys(item for item in materials if item))
+    return unique or ["dev-only-mfa-key"]
+
+
+def _fernet() -> MultiFernet:
+    return MultiFernet([_fernet_for(material) for material in _key_materials()])
 
 
 def encrypt_secret(secret_b32: str) -> str:

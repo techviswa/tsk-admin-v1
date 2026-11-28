@@ -81,7 +81,11 @@ class TotpPrimitiveTests(unittest.TestCase):
         token = mfa.encrypt_secret(RFC_SECRET)
         self.assertNotIn(RFC_SECRET, token)
         self.assertEqual(mfa.decrypt_secret(token), RFC_SECRET)
+        # Adding a dedicated key keeps earlier secrets readable through the JWT_SECRET fallback...
         with patch.dict(os.environ, {"MFA_ENCRYPTION_KEY": "a-different-key"}):
+            self.assertEqual(mfa.decrypt_secret(token), RFC_SECRET)
+        # ...but a token is still bound to the configured keys.
+        with patch.dict(os.environ, {"MFA_ENCRYPTION_KEY": "a-different-key", "JWT_SECRET": "another-session-secret", "MFA_PREVIOUS_KEYS": ""}):
             self.assertIsNone(mfa.decrypt_secret(token))
         self.assertIsNone(mfa.decrypt_secret("garbage"))
 

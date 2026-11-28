@@ -33,12 +33,19 @@ class LoginThrottleTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(await auth_guard.lockout_seconds_remaining(col, "a@x.com", "1.1.1.1", now), 0)
         await auth_guard.record_failed_attempt(col, "a@x.com", "1.1.1.1", now)
         self.assertGreater(await auth_guard.lockout_seconds_remaining(col, "a@x.com", "1.1.1.1", now), 0)
-        # The account key locks regardless of which IP the attacker rotates to.
-        self.assertGreater(await auth_guard.lockout_seconds_remaining(col, "A@x.com", "9.9.9.9", now), 0)
+        # A few failures from one source must not lock the account out for its owner elsewhere.
+        self.assertEqual(await auth_guard.lockout_seconds_remaining(col, "A@x.com", "9.9.9.9", now), 0)
         later = now + auth_guard.LOCKOUT_WINDOW + timedelta(seconds=1)
         self.assertEqual(await auth_guard.lockout_seconds_remaining(col, "a@x.com", "1.1.1.1", later), 0)
         await auth_guard.clear_failed_attempts(col, "a@x.com", "1.1.1.1")
         self.assertEqual(col.docs.get("pair:a@x.com|1.1.1.1"), None)
+
+    async def test_account_locks_against_distributed_guessing(self):
+        col, now = FakeCollection(), datetime.now(timezone.utc)
+        for index in range(auth_guard.MAX_ACCOUNT_FAILED_ATTEMPTS):
+            await auth_guard.record_failed_attempt(col, "a@x.com", f"10.0.0.{index}", now)
+        # The account key locks regardless of which IP the attacker rotates to.
+        self.assertGreater(await auth_guard.lockout_seconds_remaining(col, "a@x.com", "9.9.9.9", now), 0)
 
     async def test_login_returns_429_while_locked(self):
         col = FakeCollection()

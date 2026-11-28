@@ -1,0 +1,120 @@
+"""Regression tests for the 2026-11-29 AdminCore hardening pass."""
+import os
+import unittest
+from types import SimpleNamespace
+from unittest.mock import AsyncMock, patch
+
+import httpx
+
+with patch.dict(os.environ, {"MONGO_URL": "mongodb://127.0.0.1:27017", "DB_NAME": "admincore_hardening_tests"}):
+    import server
+    import mfa
+    from production_config import validate_production_config
+
+
+class BridgeIdentityTests(unittest.IsolatedAsyncioTestCase):
+    async def test_bridge_never_borrows_a_tenant_account(self):
+        users = SimpleNamespace(find_one=AsyncMock(return_value=None))
+        with patch.object(server, "db", SimpleNamespace(users=users)):
+            user = await server.get_pos_bridge_system_user()
+        self.assertEqual(user["id"], "pos-bridge-system")
+        self.assertEqual(users.find_one.await_count, 1)
+        query = users.find_one.await_args.args[0]
+        self.assertEqual(query["role"], "platform_admin")
+
+    async def test_bridge_uses_an_active_platform_admin_without_password_hash(self):
+        admin = {"id": "a1", "role": "platform_admin", "email": "ops@example.test"}
+        users = SimpleNamespace(find_one=AsyncMock(return_value=admin))
+        with patch.object(server, "db", SimpleNamespace(users=users)):
+            self.assertEqual(await server.get_pos_bridge_system_user(), admin)
+        projection = users.find_one.await_args.args[1]
+        self.assertEqual(projection.get("password_hash"), 0)
+
+    async def test_pos_billing_lookup_rejects_operator_objects(self):
+        with self.assertRaises(server.HTTPException) as raised:
+            await server.admin_business_for_pos("biz", {"$ne": None})
+        self.assertEqual(raised.exception.status_code, 400)
+
+
+class ClientOwnershipTests(unittest.IsolatedAsyncioTestCase):
+    async def test_tenant_manager_cannot_manage_unassigned_clients(self):
+        manager = {"id": "m1", "role": "manager", "business_ids": ["b1"]}
+        with self.assertRaises(server.HTTPException) as raised:
+            await server.validate_client_business_ids(manager, [])
+        self.assertEqual(raised.exception.status_code, 403)
+
+    async def test_platform_staff_may_manage_unassigned_clients(self):
+        await server.validate_client_business_ids({"id": "p1", "role": "platform_admin"}, [])
+
+
+class CorsTests(unittest.TestCase):
+    def test_production_does_not_trust_local_origins(self):
+        origins = server.cors_allowed_origins(True, "https://admin.example.com", [])
+        self.assertEqual(origins, ["https://admin.example.com"])
+
+    def test_development_allows_local_frontends(self):
+        origins = server.cors_allowed_origins(False, "http://localhost:3001", ["https://staging.example.com"])
+        self.assertIn("http://127.0.0.1:3000", origins)
+        self.assertIn("https://staging.example.com", origins)
+        self.assertEqual(len(origins), len(set(origins)))
+
+
+class BodySizeLimitTests(unittest.IsolatedAsyncioTestCase):
+    async def test_chunked_body_over_limit_is_refused(self):
+        async def echo(scope, receive, send):
+            while True:
+                message = await receive()
+                if not message.get("more_body"):
+                    break
+            await send({"type": "http.response.start", "status": 200, "headers": []})
+            await send({"type": "http.response.body", "body": b"ok"})
+
+        limited = server.BodySizeLimitMiddleware(echo, max_bytes=10)
+
+        async def chunks():
+            for _ in range(5):
+                yield b"0123456789"
+
+        transport = httpx.ASGITransport(app=limited)
+        async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
+            refused = await client.post("/upload", content=chunks())
+            accepted = await client.post("/upload", content=b"small")
+        self.assertEqual(refused.status_code, 413)
+        self.assertEqual(accepted.status_code, 200)
+
+
+class MfaKeyRotationTests(unittest.TestCase):
+    def test_secrets_survive_adding_a_dedicated_mfa_key(self):
+        with patch.dict(os.environ, {"JWT_SECRET": "session-secret-one", "MFA_ENCRYPTION_KEY": ""}):
+            token = mfa.encrypt_secret("JBSWY3DPEHPK3PXP")
+        with patch.dict(os.environ, {"JWT_SECRET": "session-secret-one", "MFA_ENCRYPTION_KEY": "dedicated-mfa-key"}):
+            self.assertEqual(mfa.decrypt_secret(token), "JBSWY3DPEHPK3PXP")
+
+    def test_dedicated_key_survives_session_secret_rotation(self):
+        with patch.dict(os.environ, {"JWT_SECRET": "session-secret-one", "MFA_ENCRYPTION_KEY": "dedicated-mfa-key"}):
+            token = mfa.encrypt_secret("JBSWY3DPEHPK3PXP")
+        with patch.dict(os.environ, {"JWT_SECRET": "session-secret-two", "MFA_ENCRYPTION_KEY": "dedicated-mfa-key"}):
+            self.assertEqual(mfa.decrypt_secret(token), "JBSWY3DPEHPK3PXP")
+
+    def test_unknown_key_is_rejected(self):
+        with patch.dict(os.environ, {"JWT_SECRET": "one", "MFA_ENCRYPTION_KEY": "a"}):
+            token = mfa.encrypt_secret("JBSWY3DPEHPK3PXP")
+        with patch.dict(os.environ, {"JWT_SECRET": "two", "MFA_ENCRYPTION_KEY": "b", "MFA_PREVIOUS_KEYS": ""}):
+            self.assertIsNone(mfa.decrypt_secret(token))
+
+
+class ProductionWarningTests(unittest.TestCase):
+    def test_warnings_do_not_block_startup(self):
+        environ = {
+            "ENVIRONMENT": "production", "MONGO_URL": "mongodb://db", "DB_NAME": "admin",
+            "JWT_SECRET": "x" * 40, "FRONTEND_URL": "https://admin.example.com",
+            "POS_CORE_API_BASE_URL": "https://pos.example.com", "POS_CORE_API_KEY": "k" * 40,
+        }
+        status = validate_production_config(environ)
+        self.assertTrue(status["ok"])
+        self.assertTrue(any("MFA_ENCRYPTION_KEY" in item for item in status["warnings"]))
+        self.assertTrue(any("REQUIRE_PLATFORM_MFA" in item for item in status["warnings"]))
+
+
+if __name__ == "__main__":
+    unittest.main()

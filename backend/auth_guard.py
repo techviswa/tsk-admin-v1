@@ -5,13 +5,20 @@ limit survives restarts and is shared between API instances.
 """
 from datetime import datetime, timedelta, timezone
 
-MAX_FAILED_ATTEMPTS = 5
+MAX_FAILED_ATTEMPTS = 5            # per (email, client ip): stops one source guessing a password
+MAX_ACCOUNT_FAILED_ATTEMPTS = 25   # per email from all sources: stops distributed guessing
 LOCKOUT_WINDOW = timedelta(minutes=15)
+# The per-account limit is deliberately higher than the per-source one. With a single shared limit of 5,
+# anyone who knows an administrator's email address could lock that administrator out from anywhere.
 
 
 def attempt_keys(email: str, ip: str) -> list:
     email = (email or "").strip().lower()
     return [f"acct:{email}", f"pair:{email}|{ip or 'unknown'}"]
+
+
+def _limit_for(key: str) -> int:
+    return MAX_ACCOUNT_FAILED_ATTEMPTS if key.startswith("acct:") else MAX_FAILED_ATTEMPTS
 
 
 def _aware(value):
@@ -41,7 +48,7 @@ async def record_failed_attempt(collection, email: str, ip: str, now=None) -> No
             window_start = now
         count = doc.get("count", 0) + 1
         update = {"count": count, "window_start": window_start, "updated_at": now}
-        if count >= MAX_FAILED_ATTEMPTS:
+        if count >= _limit_for(key):
             update["locked_until"] = now + LOCKOUT_WINDOW
         await collection.update_one({"_id": key}, {"$set": update}, upsert=True)
 

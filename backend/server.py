@@ -68,6 +68,8 @@ if not PRODUCTION_CONFIG_STATUS.get("ok", True):
         "Production configuration needs attention: %s",
         "; ".join(PRODUCTION_CONFIG_STATUS.get("errors", [])),
     )
+for _config_warning in PRODUCTION_CONFIG_STATUS.get("warnings", []):
+    logging.getLogger("admincore.config").warning("Production configuration advice: %s", _config_warning)
 JWT_ALGORITHM = "HS256"
 JWT_SECRET = os.environ.get("JWT_SECRET", secrets.token_hex(32))
 POS_CORE_API_BASE_URL = os.environ.get("POS_CORE_API_BASE_URL", "").rstrip("/")
@@ -1820,6 +1822,9 @@ async def hydrate_client_businesses(client_doc: dict) -> dict:
 
 async def validate_client_business_ids(user: dict, business_ids: list[str]):
     if not business_ids:
+        # A client with no business belongs to the platform; only platform staff may create or manage one.
+        if not is_platform_staff(user):
+            raise HTTPException(status_code=403, detail="Assign the client to one of your businesses")
         return
     rows = await db.businesses.find({"id": {"$in": business_ids}}, {"_id": 0, "id": 1}).to_list(len(set(business_ids)))
     found = {row["id"] for row in rows}
@@ -3733,7 +3738,20 @@ def billing_http_error(exc: "saas_billing.BillingError") -> HTTPException:
     return HTTPException(status_code=exc.status, detail={"code": exc.code, "message": exc.message})
 
 
-async def admin_business_for_pos(pos_business_id: str, tenant_id: Optional[str]) -> dict:
+async def bridge_json_body(request: Request) -> dict:
+    try:
+        data = await request.json()
+    except ValueError:
+        raise HTTPException(status_code=400, detail="Request body must be JSON")
+    if not isinstance(data, dict):
+        raise HTTPException(status_code=400, detail="Request body must be a JSON object")
+    return data
+
+
+async def admin_business_for_pos(pos_business_id: str, tenant_id) -> dict:
+    # tenant_id can arrive from a JSON body; only a plain string may reach the query, never an operator object.
+    if tenant_id is not None and not isinstance(tenant_id, str):
+        raise HTTPException(status_code=400, detail="tenant_id must be a string")
     query = {"pos_external_id": pos_business_id}
     if tenant_id:
         query["pos_tenant_id"] = tenant_id
@@ -3764,7 +3782,7 @@ async def pos_billing_status(pos_business_id: str, request: Request, tenant_id: 
 @billing_router.post("/pos/{pos_business_id}/checkout")
 async def pos_billing_checkout(pos_business_id: str, request: Request):
     require_pos_bridge_sync_key(request)
-    data = await request.json()
+    data = await bridge_json_body(request)
     business = await admin_business_for_pos(pos_business_id, data.get("tenant_id"))
     actor = {"id": f"pos-owner:{str(data.get('actor_id') or '')[:60]}", "email": str(data.get("actor_email") or "")[:120]}
     try:
@@ -3777,7 +3795,7 @@ async def pos_billing_checkout(pos_business_id: str, request: Request):
 @billing_router.post("/pos/{pos_business_id}/cancel")
 async def pos_billing_cancel(pos_business_id: str, request: Request):
     require_pos_bridge_sync_key(request)
-    data = await request.json()
+    data = await bridge_json_body(request)
     business = await admin_business_for_pos(pos_business_id, data.get("tenant_id"))
     actor = {"id": f"pos-owner:{str(data.get('actor_id') or '')[:60]}", "email": str(data.get("actor_email") or "")[:120]}
     try:
@@ -5595,14 +5613,12 @@ def require_pos_bridge_sync_key(request: Request):
         raise HTTPException(status_code=401, detail="Invalid POS bridge webhook key")
 
 async def get_pos_bridge_system_user() -> dict:
-    user = await db.users.find_one({"role": "platform_admin"}, {"_id": 0}, sort=[("created_at", 1)])
+    user = await db.users.find_one({"role": "platform_admin", "status": {"$ne": "disabled"}}, {"_id": 0, "password_hash": 0}, sort=[("created_at", 1)])
     if user:
         return user
 
-    user = await db.users.find_one({}, {"_id": 0}, sort=[("created_at", 1)])
-    if user:
-        return user
-
+    # Never borrow an arbitrary account: the oldest user could be tenant staff, which would both
+    # misattribute bridge actions in the audit log and run them with the wrong authority.
     return {
         "id": "pos-bridge-system",
         "email": "pos-bridge@admincore.local",
@@ -5995,10 +6011,14 @@ async def get_pos_bridge_request_user(request: Request) -> dict:
     return await get_current_user(request)
 @pos_bridge_router.get("/config")
 async def get_pos_bridge_config(request: Request):
+    platform_view = True
     if is_pos_bridge_key_request(request):
         require_pos_bridge_sync_key(request)
     else:
-        await get_current_user(request)
+        platform_view = is_platform_staff(await get_current_user(request))
+    if not platform_view:
+        # Tenant users only need to know whether POS is reachable, not internal service addresses or env names.
+        return {"configured": bool(POS_CORE_API_BASE_URL), "retry_after_seconds": pos_rate_limit_seconds_remaining()}
     return {
         "configured": bool(POS_CORE_API_BASE_URL),
         "base_url": POS_CORE_API_BASE_URL,
@@ -7077,6 +7097,8 @@ async def request_hygiene(request: Request, call_next):
         return Response(status_code=413, content='{"detail":"Request body too large"}', media_type="application/json", headers={"X-Request-ID": request_id})
     try:
         response = await call_next(request)
+    except RequestBodyTooLarge:
+        raise  # answered with 413 by BodySizeLimitMiddleware
     except Exception:
         # Keep a correlation id on the log line so a customer-reported failure can be found.
         logger.exception("Unhandled error request_id=%s method=%s path=%s", request_id, request.method, request.url.path)
@@ -7091,6 +7113,52 @@ async def request_hygiene(request: Request, call_next):
     return response
 
 
+class RequestBodyTooLarge(Exception):
+    pass
+
+
+class BodySizeLimitMiddleware:
+    """Counts body bytes as they arrive. The Content-Length check above cannot see chunked uploads, which
+    declare no length, so without this a single request could stream an unbounded body into memory."""
+
+    def __init__(self, app, max_bytes: int):
+        self.app = app
+        self.max_bytes = max_bytes
+
+    async def __call__(self, scope, receive, send):
+        if scope["type"] != "http":
+            return await self.app(scope, receive, send)
+        received = 0
+        started = False
+
+        async def limited_receive():
+            nonlocal received
+            message = await receive()
+            if message["type"] == "http.request":
+                received += len(message.get("body", b""))
+                if received > self.max_bytes:
+                    raise RequestBodyTooLarge()
+            return message
+
+        async def tracking_send(message):
+            nonlocal started
+            if message["type"] == "http.response.start":
+                started = True
+            await send(message)
+
+        try:
+            await self.app(scope, limited_receive, tracking_send)
+        except RequestBodyTooLarge:
+            if started:
+                raise
+            await send({"type": "http.response.start", "status": 413,
+                        "headers": [(b"content-type", b"application/json")]})
+            await send({"type": "http.response.body", "body": b'{"detail":"Request body too large"}'})
+
+
+app.add_middleware(BodySizeLimitMiddleware, max_bytes=MAX_REQUEST_BYTES)
+
+
 # ===================================================================
 # CORS MIDDLEWARE
 # ===================================================================
@@ -7100,15 +7168,18 @@ extra_cors_origins = [
     for origin in os.environ.get("CORS_ORIGINS", "").split(",")
     if origin.strip() and origin.strip() != "*"
 ]
-allowed_origins = list(dict.fromkeys([
-    frontend_url,
+# Local development origins are trusted only outside production; a credentialed CORS allowlist that
+# always includes localhost lets any page served on a staff member's machine call the live API.
+LOCAL_DEV_ORIGINS = [
     "http://localhost:3000",
     "http://localhost:3001",
     "http://127.0.0.1:3000",
     "http://127.0.0.1:3001",
-    "http://192.168.1.67:3001",
-    *extra_cors_origins,
-]))
+]
+def cors_allowed_origins(production: bool, frontend: str, extra: list) -> list:
+    return list(dict.fromkeys([frontend, *([] if production else LOCAL_DEV_ORIGINS), *extra]))
+
+allowed_origins = cors_allowed_origins(bool(PRODUCTION_CONFIG_STATUS.get("production")), frontend_url, extra_cors_origins)
 app.add_middleware(
     CORSMiddleware,
     allow_origins=allowed_origins,

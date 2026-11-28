@@ -32,4 +32,18 @@ def validate_production_config(environ, *, raise_on_error=True):
         errors.append("CORS_ORIGIN_REGEX trusts every site on a shared hosting domain; list your exact frontend origins instead")
     if errors and raise_on_error:
         raise RuntimeError("; ".join(errors))
-    return {"production": True, "ok": not errors, "errors": errors}
+    return {"production": True, "ok": not errors, "errors": errors, "warnings": production_warnings(environ)}
+
+
+def production_warnings(environ):
+    """Advisable settings that do not stop the service from starting."""
+    warnings = []
+    if not environ.get("MFA_ENCRYPTION_KEY", "").strip():
+        warnings.append("MFA_ENCRYPTION_KEY is not set; two-factor secrets are encrypted with JWT_SECRET, so rotating "
+                        "JWT_SECRET would disable every enrolled authenticator. Set MFA_ENCRYPTION_KEY (existing "
+                        "secrets stay readable through the JWT_SECRET fallback).")
+    if environ.get("REQUIRE_PLATFORM_MFA", "").strip().lower() != "true":
+        warnings.append("REQUIRE_PLATFORM_MFA is not true; platform administrators can sign in with a password alone.")
+    if environ.get("SEED_DEMO_DATA", "").strip().lower() == "true":
+        warnings.append("SEED_DEMO_DATA=true is ignored in production.")
+    return warnings

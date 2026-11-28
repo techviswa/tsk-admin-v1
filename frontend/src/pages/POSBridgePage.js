@@ -217,14 +217,18 @@ export default function POSBridgePage() {
             </p>
             <p className={`text-sm mt-1 break-all ${config?.configured ? 'text-emerald-800' : 'text-amber-800'}`}>
               {config?.configured
-                ? `Using ${config.base_url}`
-                : `Set ${config?.env?.base_url || 'POS_CORE_API_BASE_URL'} on the admin backend when ready.`}
+                ? (config.base_url ? `Using ${config.base_url}` : 'Connected to Taskoora POS.')
+                : config?.env
+                  ? `Set ${config.env.base_url || 'POS_CORE_API_BASE_URL'} on the admin backend when ready.`
+                  : 'Ask Taskoora support to connect POS.'}
             </p>
           </div>
-          <div className="flex flex-col gap-1">
-            <Badge variant="outline" className="text-[11px]">{config?.owner_login_configured ? 'Owner login set' : 'No owner login'}</Badge>
-            <Badge variant="outline" className="text-[11px]">{config?.api_key_configured ? 'API key set' : 'No API key'}</Badge>
-          </div>
+          {'api_key_configured' in (config || {}) ? (
+            <div className="flex flex-col gap-1">
+              <Badge variant="outline" className="text-[11px]">{config.owner_login_configured ? 'Owner login set' : 'No owner login'}</Badge>
+              <Badge variant="outline" className="text-[11px]">{config.api_key_configured ? 'API key set' : 'No API key'}</Badge>
+            </div>
+          ) : null}
         </CardContent>
       </Card>
 
