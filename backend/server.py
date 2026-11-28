@@ -52,6 +52,7 @@ from report_pdf import build_report, render_report_pdf, render_report_csv
 from business_assignments import recover_business_assignments
 from pos_retry import retry_after_seconds, rate_limit_delay
 import mfa as mfa_lib
+import secret_box
 import subscription_lifecycle
 import saas_billing
 from platform_rbac import (
@@ -1309,8 +1310,9 @@ async def seed_business_defaults(business_id: str):
     existing_settings = await db.settings.count_documents({"business_id": business_id})
     if existing_settings == 0:
         for s in [
-            {"category": "general", "key": "timezone", "value": "UTC", "type": "select", "label": "Timezone", "description": "Business timezone"},
-            {"category": "general", "key": "currency", "value": "USD", "type": "select", "label": "Currency", "description": "Default currency"},
+            # Taskoora's market and plan pricing are Indian; new businesses start on IST and rupees.
+            {"category": "general", "key": "timezone", "value": "Asia/Kolkata", "type": "select", "label": "Timezone", "description": "Business timezone"},
+            {"category": "general", "key": "currency", "value": "INR", "type": "select", "label": "Currency", "description": "Default currency"},
             {"category": "general", "key": "language", "value": "en", "type": "select", "label": "Language", "description": "Default language"},
             {"category": "notifications", "key": "email_notifications", "value": "true", "type": "boolean", "label": "Email Notifications", "description": "Send email notifications"},
             {"category": "notifications", "key": "sms_notifications", "value": "false", "type": "boolean", "label": "SMS Notifications", "description": "Send SMS notifications"},
@@ -3434,10 +3436,8 @@ async def list_integrations(business_id: str, request: Request):
         await require_business_module_enabled(business_id, CORE_FEATURE_MODULES["integrations"])
     rows = await db.integrations.find({"business_id": business_id}, {"_id": 0}).to_list(100)
     can_read_secrets = has_platform_permission(user, "integrations.secrets.read") if is_platform_staff(user) else management_role(user, business_id, local_owner=business.get("owner_id") == user.get("id")) == "business_owner"
-    if not can_read_secrets:
-        # Integration credentials are for owners only; other members see status, not secrets.
-        rows = [{k: v for k, v in row.items() if k != "config"} for row in rows]
-    return rows
+    # Integration credentials are for owners only; other members see status, not secrets.
+    return [secret_box.present(row, reveal=can_read_secrets) for row in rows]
 
 @integration_router.post("/business/{business_id}")
 async def create_integration(business_id: str, data: IntegrationCreate, request: Request):
@@ -3445,10 +3445,10 @@ async def create_integration(business_id: str, data: IntegrationCreate, request:
     await require_business_admin_scope(user, business_id, permission="integrations.write", owner_only=True)
     if not is_platform_staff(user):
         await require_business_module_enabled(business_id, CORE_FEATURE_MODULES["integrations"])
-    doc = {"id": str(ObjectId()), "business_id": business_id, "slug": data.slug, "name": data.name, "type": data.type, "status": "inactive", "config": data.config, "webhook_url": "", "created_at": datetime.now(timezone.utc).isoformat(), "updated_at": datetime.now(timezone.utc).isoformat()}
+    doc = {"id": str(ObjectId()), "business_id": business_id, "slug": data.slug, "name": data.name, "type": data.type, "status": "inactive", **secret_box.seal_config(data.config), "webhook_url": "", "created_at": datetime.now(timezone.utc).isoformat(), "updated_at": datetime.now(timezone.utc).isoformat()}
     await db.integrations.insert_one(doc)
     await create_audit_log(business_id, user["id"], user["email"], "created", "integration", doc["id"], {"name": data.name})
-    return {k: v for k, v in doc.items() if k != "_id"}
+    return secret_box.present(doc, reveal=True)
 
 @integration_router.put("/{integration_id}")
 async def update_integration(integration_id: str, data: IntegrationUpdate, request: Request):
@@ -3461,13 +3461,16 @@ async def update_integration(integration_id: str, data: IntegrationUpdate, reque
     if not is_platform_staff(user):
         await require_business_module_enabled(existing.get("business_id"), CORE_FEATURE_MODULES["integrations"])
     update_data = {k: v for k, v in data.model_dump().items() if v is not None}
+    changed_fields = sorted(update_data)
+    if "config" in update_data:
+        update_data.update(secret_box.seal_config(update_data.pop("config")))
     update_data["updated_at"] = datetime.now(timezone.utc).isoformat()
     result = await db.integrations.update_one({"id": integration_id}, {"$set": update_data})
     if result.matched_count == 0:
         raise HTTPException(status_code=404, detail="Integration not found")
     # Credentials are never written to the audit trail, only which fields changed.
-    await create_audit_log(existing.get("business_id"), user["id"], user["email"], "updated", "integration", integration_id, {"fields": sorted(k for k in update_data if k != "updated_at")})
-    return await db.integrations.find_one({"id": integration_id}, {"_id": 0})
+    await create_audit_log(existing.get("business_id"), user["id"], user["email"], "updated", "integration", integration_id, {"fields": changed_fields})
+    return secret_box.present(await db.integrations.find_one({"id": integration_id}, {"_id": 0}), reveal=True)
 
 @integration_router.delete("/{integration_id}")
 async def delete_integration(integration_id: str, request: Request):

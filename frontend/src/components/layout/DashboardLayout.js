@@ -1,4 +1,4 @@
-import { useState, createContext, useContext, useEffect, useCallback, useRef } from 'react';
+import { useState, createContext, useContext, useEffect, useCallback, useRef, Suspense } from 'react';
 import { Outlet, Link, useLocation, useNavigate } from 'react-router-dom';
 import { useAuth } from '@/contexts/AuthContext';
 import { isPlatformStaff } from '@/lib/permissions';
@@ -282,7 +282,7 @@ export default function DashboardLayout() {
           <div className="max-w-7xl mx-auto p-4 md:p-8 space-y-8">
             <DevelopmentEnvironment />
             {selectedBusiness?.pos_connection_state === 'setup_required' && <div role="alert" className="rounded border border-amber-200 bg-amber-50 p-3 text-sm text-amber-900">This business's POS connection needs review. Stored records are preserved; automatic POS refresh is paused until setup is complete. <Link to="/businesses" className="underline font-medium">Review business connection</Link></div>}
-            <Outlet key={selectedBusiness?.id || 'platform'} />
+            <Suspense fallback={<div className="min-h-[50vh] flex items-center justify-center" role="status" aria-label="Loading page"><div className="w-8 h-8 border-2 border-blue-600 border-t-transparent rounded-full animate-spin" /></div>}><Outlet key={selectedBusiness?.id || 'platform'} /></Suspense>
           </div>
         </main>
       </div>

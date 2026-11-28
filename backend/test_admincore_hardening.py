@@ -150,6 +150,27 @@ class IndexMaintenanceTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn("duplicate", server.INDEX_FAILURES[0]["error"])
 
 
+class IntegrationSecretTests(unittest.TestCase):
+    def test_configs_are_sealed_at_rest_and_revealed_only_when_allowed(self):
+        import secret_box
+        with patch.dict(os.environ, {"JWT_SECRET": "session-secret-one", "MFA_ENCRYPTION_KEY": ""}):
+            stored = {"id": "i1", "name": "Gateway", **secret_box.seal_config({"api_key": "sk_live_secret"})}
+            self.assertNotIn("sk_live_secret", str(stored))
+            self.assertEqual(stored["config"], {})
+            owner_view = secret_box.present(stored, reveal=True)
+            member_view = secret_box.present(stored, reveal=False)
+        self.assertEqual(owner_view["config"], {"api_key": "sk_live_secret"})
+        self.assertNotIn("config_ciphertext", owner_view)
+        self.assertNotIn("config", member_view)
+        self.assertTrue(member_view["config_configured"])
+
+    def test_legacy_plaintext_rows_still_read(self):
+        import secret_box
+        legacy = {"id": "i2", "config": {"token": "abc"}}
+        self.assertEqual(secret_box.present(legacy, reveal=True)["config"], {"token": "abc"})
+        self.assertNotIn("config", secret_box.present(legacy, reveal=False))
+
+
 class ProductionWarningTests(unittest.TestCase):
     def test_warnings_do_not_block_startup(self):
         environ = {

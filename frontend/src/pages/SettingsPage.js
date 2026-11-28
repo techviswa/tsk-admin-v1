@@ -102,6 +102,10 @@ export default function SettingsPage() {
         <h1 className="text-2xl font-heading font-semibold text-zinc-950 tracking-tight">Settings</h1>
         <p className="text-sm text-zinc-500 mt-0.5">Configuration for {selectedBusiness.name}</p>
       </div>
+      <div className="rounded border border-amber-200 bg-amber-50 p-3 text-sm text-amber-900" data-testid="settings-scope-notice">
+        These preferences are kept in the admin console only. The POS uses its own business profile (tax rate,
+        address, receipt details), which the owner edits in POS Settings.
+      </div>
 
       {error && <div role="alert" className="rounded border p-3 text-sm text-red-700">Settings could not load: {error} <Button variant="outline" size="sm" onClick={() => fetchSettings()}>Retry</Button></div>}
       {writeError && <div role="alert" className="rounded border p-3 text-sm text-red-700">The preference change could not be confirmed: {writeError} <Button variant="outline" size="sm" onClick={() => { setWriteError(''); fetchSettings(); }}>Reload saved preferences</Button></div>}

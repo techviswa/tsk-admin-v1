@@ -30,6 +30,32 @@ export function clearAuthTokens() {
 
 clearAuthTokens();
 
+// Several screens load in parallel; when the access cookie expires they must share one refresh call
+// instead of each starting its own.
+let refreshRequest;
+const refreshSession = () => {
+  if (!refreshRequest) {
+    // The refresh cookie is sent automatically; the new session arrives as cookies too.
+    refreshRequest = axios.post(`${API_URL}/api/auth/refresh`, null, {
+      withCredentials: true,
+      headers: CSRF_HEADERS,
+      timeout: 15000,
+    }).finally(() => { refreshRequest = null; });
+  }
+  return refreshRequest;
+};
+
+// The auth provider listens so an expired session returns the user to sign-in instead of leaving them
+// inside the console with every request failing.
+const sessionExpiredListeners = new Set();
+export function onSessionExpired(listener) {
+  sessionExpiredListeners.add(listener);
+  return () => sessionExpiredListeners.delete(listener);
+}
+const announceSessionExpired = () => sessionExpiredListeners.forEach((listener) => {
+  try { listener(); } catch { /* a listener must not break the request chain */ }
+});
+
 api.interceptors.response.use(
   response => response,
   async (error) => {
@@ -56,16 +82,13 @@ api.interceptors.response.use(
     if (status === 401 && original && !original._retry && !isAuthRequest) {
       original._retry = true;
       try {
-        // The refresh cookie is sent automatically; the new session arrives as cookies too.
-        await axios.post(`${API_URL}/api/auth/refresh`, null, {
-          withCredentials: true,
-          headers: CSRF_HEADERS,
-          timeout: 15000,
-        });
-        return api(original);
+        await refreshSession();
       } catch (refreshError) {
+        // Only a refusal ends the session; a network failure or sleeping backend keeps it for a retry.
+        if ([401, 403].includes(refreshError?.response?.status)) announceSessionExpired();
         return Promise.reject(refreshError);
       }
+      return api(original);
     }
 
     return Promise.reject(error);

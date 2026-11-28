@@ -1,5 +1,5 @@
 import { createContext, useContext, useState, useEffect, useCallback } from 'react';
-import api, { clearAuthTokens } from '@/lib/api';
+import api, { clearAuthTokens, onSessionExpired } from '@/lib/api';
 
 const AuthContext = createContext(null);
 
@@ -23,6 +23,9 @@ export function AuthProvider({ children }) {
   }, []);
 
   useEffect(() => { checkAuth(); }, [checkAuth]);
+
+  // The session could not be renewed (expired, revoked or password changed): show the sign-in screen.
+  useEffect(() => onSessionExpired(() => { clearAuthTokens(); setUser(false); }), []);
 
   const login = async (email, password) => {
     const { data } = await api.post('/auth/login', { email, password }, { timeout: 90000 });

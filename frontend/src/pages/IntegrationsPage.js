@@ -95,6 +95,11 @@ export default function IntegrationsPage() {
         </Button>
       </div>
 
+      <div className="rounded border border-amber-200 bg-amber-50 p-3 text-sm text-amber-900" data-testid="integrations-register-notice">
+        This is a register of the services this business uses. Taskoora does not connect to them yet, so marking one
+        active does not send or receive any data. POS payments (Razorpay) and messaging are set up in the POS app.
+      </div>
+
       {error && <div role="alert" className="rounded border p-3 text-sm text-red-700">Integrations could not load: {error} <Button variant="outline" size="sm" onClick={() => fetchIntegrations()}>Retry</Button></div>}
       {loading ? (
         <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">

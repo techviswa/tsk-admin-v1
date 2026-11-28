@@ -1,31 +1,42 @@
 import "@/App.css";
+import { lazy, Suspense } from "react";
 import { BrowserRouter, Routes, Route, Navigate, useParams, useLocation } from "react-router-dom";
 import { AuthProvider, useAuth } from "@/contexts/AuthContext";
 import { isPlatformStaff } from "@/lib/permissions";
 import { Toaster } from "@/components/ui/sonner";
-import SecurityPage from "@/pages/SecurityPage";
 import { Lock } from "lucide-react";
 import LoginPage from "@/pages/LoginPage";
 import DashboardLayout, { useBusiness } from "@/components/layout/DashboardLayout";
-import ControlCenterPage from "@/pages/ControlCenterPage";
-import DashboardPage from "@/pages/DashboardPage";
-import ClientsPage from "@/pages/ClientsPage";
-import BusinessesPage from "@/pages/BusinessesPage";
-import OutletsPage from "@/pages/OutletsPage";
-import ProductsPage from "@/pages/ProductsPage";
-import ModulesPage from "@/pages/ModulesPage";
-import UsersPage from "@/pages/UsersPage";
-import SettingsPage from "@/pages/SettingsPage";
-import FeatureFlagsPage from "@/pages/FeatureFlagsPage";
-import AuditLogsPage from "@/pages/AuditLogsPage";
-import IntegrationsPage from "@/pages/IntegrationsPage";
-import PlansPage from "@/pages/PlansPage";
-import SubscriptionsPage from "@/pages/SubscriptionsPage";
-import POSAdminPage from "@/pages/POSAdminPage";
-import POSOperationsPage from "@/pages/POSOperationsPage";
 import { POS_OPERATIONS } from "@/lib/posOperations";
-import POSBridgePage from "@/pages/POSBridgePage";
 import { POS_RESOURCE_MODULES, ROUTE_MODULES } from "@/lib/moduleAccess";
+
+// Each page downloads when first opened instead of shipping the whole console in one bundle.
+const SecurityPage = lazy(() => import("@/pages/SecurityPage"));
+const ControlCenterPage = lazy(() => import("@/pages/ControlCenterPage"));
+const DashboardPage = lazy(() => import("@/pages/DashboardPage"));
+const ClientsPage = lazy(() => import("@/pages/ClientsPage"));
+const BusinessesPage = lazy(() => import("@/pages/BusinessesPage"));
+const OutletsPage = lazy(() => import("@/pages/OutletsPage"));
+const ProductsPage = lazy(() => import("@/pages/ProductsPage"));
+const ModulesPage = lazy(() => import("@/pages/ModulesPage"));
+const UsersPage = lazy(() => import("@/pages/UsersPage"));
+const SettingsPage = lazy(() => import("@/pages/SettingsPage"));
+const FeatureFlagsPage = lazy(() => import("@/pages/FeatureFlagsPage"));
+const AuditLogsPage = lazy(() => import("@/pages/AuditLogsPage"));
+const IntegrationsPage = lazy(() => import("@/pages/IntegrationsPage"));
+const PlansPage = lazy(() => import("@/pages/PlansPage"));
+const SubscriptionsPage = lazy(() => import("@/pages/SubscriptionsPage"));
+const POSAdminPage = lazy(() => import("@/pages/POSAdminPage"));
+const POSOperationsPage = lazy(() => import("@/pages/POSOperationsPage"));
+const POSBridgePage = lazy(() => import("@/pages/POSBridgePage"));
+
+function PageLoading() {
+  return (
+    <div className="min-h-[50vh] flex items-center justify-center" role="status" aria-label="Loading page">
+      <div className="w-8 h-8 border-2 border-blue-600 border-t-transparent rounded-full animate-spin" />
+    </div>
+  );
+}
 
 function ProtectedRoute({ children }) {
   const { user, loading } = useAuth();
@@ -89,6 +100,7 @@ function App() {
   return (
     <AuthProvider>
       <BrowserRouter>
+        <Suspense fallback={<PageLoading />}>
         <Routes>
           <Route path="/login" element={<LoginPage />} />
           <Route path="/" element={<ProtectedRoute><DashboardLayout /></ProtectedRoute>}>
@@ -110,7 +122,10 @@ function App() {
             <Route path="subscriptions" element={<ModuleGate moduleSlug={ROUTE_MODULES['/subscriptions']}><SubscriptionsPage /></ModuleGate>} />
             <Route path="pos-admin/:resource" element={<POSAdminGate />} />
           </Route>
+          {/* An unknown or mistyped address returns to the console instead of a blank page. */}
+          <Route path="*" element={<Navigate to="/" replace />} />
         </Routes>
+        </Suspense>
       </BrowserRouter>
       <Toaster position="top-right" richColors />
     </AuthProvider>

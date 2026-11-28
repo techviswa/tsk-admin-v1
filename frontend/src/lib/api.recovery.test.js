@@ -4,7 +4,7 @@ jest.mock('axios', () => {
   return { create: jest.fn(() => client), get: jest.fn(), post: jest.fn() };
 });
 import axios from 'axios';
-import api, { clearAuthTokens, formatApiError } from './api';
+import api, { clearAuthTokens, formatApiError, onSessionExpired } from './api';
 
 test('structured errors show the actionable message without upstream diagnostics', () => {
   expect(formatApiError({ response: { data: { detail: {
@@ -45,6 +45,29 @@ test('an expired session is refreshed once through the cookie, then the request 
   expect(axios.post.mock.calls[0][2]).toMatchObject({ withCredentials: true, headers: { 'X-Requested-With': 'XMLHttpRequest' } });
   axios.post.mockRejectedValueOnce({ response: { status: 401 } });
   await expect(onError({ config: { method: 'get', url: '/products' }, response: { status: 401 } })).rejects.toMatchObject({ response: { status: 401 } });
+});
+
+test('parallel expired requests share one refresh call', async () => {
+  let finishRefresh;
+  axios.post.mockImplementation(() => new Promise(resolve => { finishRefresh = resolve; }));
+  api.mockResolvedValue({ data: 'ok' });
+  const pending = ['/products', '/outlets', '/users'].map(url => onError({ config: { method: 'get', url }, response: { status: 401 } }));
+  expect(axios.post).toHaveBeenCalledTimes(1);
+  finishRefresh({ data: {} });
+  await Promise.all(pending);
+  expect(api).toHaveBeenCalledTimes(3);
+});
+
+test('a refused refresh ends the session, a network failure keeps it', async () => {
+  const expired = jest.fn();
+  const stop = onSessionExpired(expired);
+  axios.post.mockRejectedValueOnce({ message: 'Network Error' });
+  await expect(onError({ config: { method: 'get', url: '/products' }, response: { status: 401 } })).rejects.toBeTruthy();
+  expect(expired).not.toHaveBeenCalled();
+  axios.post.mockRejectedValueOnce({ response: { status: 401 } });
+  await expect(onError({ config: { method: 'get', url: '/products' }, response: { status: 401 } })).rejects.toBeTruthy();
+  expect(expired).toHaveBeenCalledTimes(1);
+  stop();
 });
 
 test('no session token is ever kept in browser storage', () => {

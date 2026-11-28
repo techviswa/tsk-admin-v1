@@ -85,6 +85,10 @@ export default function FeatureFlagsPage() {
         <div>
           <h1 className="text-2xl font-heading font-semibold text-zinc-950 tracking-tight">Feature Flags</h1>
           <p className="text-sm text-zinc-500 mt-0.5">Toggle features for {selectedBusiness.name}</p>
+          <p className="text-xs text-amber-700 mt-1" data-testid="feature-flags-scope-notice">
+            Flags here are notes for the Taskoora team; they do not change the POS. Use Modules and the business's
+            plan to turn POS features on or off.
+          </p>
         </div>
         <Button onClick={openCreate} className="bg-blue-600 hover:bg-blue-700 gap-2" data-testid="add-flag-btn">
           <Plus className="h-4 w-4" /> Add Flag
