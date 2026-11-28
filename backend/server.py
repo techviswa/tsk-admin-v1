@@ -301,8 +301,9 @@ async def operations_health(request: Request):
                           ['product_commands', 'outlet_commands', 'privacy_erasures', 'frozen_exports']))
         except Exception:
             bridge['error'] = 'Authenticated POS bridge check failed; inspect server logs and paired configuration'
-    healthy = queues['healthy'] and bridge['healthy']
-    return JSONResponse({**queues, 'healthy': healthy, 'bridge': bridge, 'checked_at': datetime.now(timezone.utc).isoformat()},
+    indexes = {'healthy': not INDEX_FAILURES, 'problems': list(INDEX_FAILURES)}
+    healthy = queues['healthy'] and bridge['healthy'] and indexes['healthy']
+    return JSONResponse({**queues, 'healthy': healthy, 'bridge': bridge, 'indexes': indexes, 'checked_at': datetime.now(timezone.utc).isoformat()},
                         status_code=200 if healthy else 503, headers={'Cache-Control': 'private, no-store'})
 
 def require_roles(user: dict, *roles: str):
@@ -6942,79 +6943,128 @@ async def repair_missing_pos_default_outlets():
                 pos_tenant_id=business.get("pos_tenant_id") or f"admincore-{business['id']}",
             )
 
+INDEX_FAILURES: list = []
+
+async def ensure_index(collection, keys, **options) -> bool:
+    """Create one index without letting a single conflict abort every index after it."""
+    try:
+        await collection.create_index(keys, **options)
+        return True
+    except PyMongoError as exc:
+        INDEX_FAILURES.append({"collection": collection.name, "keys": str(keys), "error": str(exc)[:300]})
+        logger.error("Index %s on %s was not created: %s", keys, collection.name, exc)
+        return False
+
+async def ensure_unique_index(collection, field: str) -> bool:
+    """Upgrade a plain index to unique only when the existing data already satisfies it.
+
+    MongoDB will not change an index's options in place, and a unique build fails if duplicates exist, so
+    duplicates are reported for manual review instead of being deleted automatically."""
+    try:
+        duplicate = await collection.aggregate([
+            {"$match": {field: {"$exists": True}}},
+            {"$group": {"_id": f"${field}", "count": {"$sum": 1}}},
+            {"$match": {"count": {"$gt": 1}}},
+            {"$limit": 1},
+        ]).to_list(1)
+        if duplicate:
+            INDEX_FAILURES.append({"collection": collection.name, "keys": field, "error": "duplicate values block a unique index"})
+            logger.error("%s.%s has duplicate values (for example %r); keeping a non-unique index until they are resolved",
+                         collection.name, field, duplicate[0]["_id"])
+            return await ensure_index(collection, field)
+        existing = await collection.index_information()
+        current = existing.get(f"{field}_1")
+        if current and not current.get("unique"):
+            await collection.drop_index(f"{field}_1")
+        return await ensure_index(collection, field, unique=True)
+    except PyMongoError as exc:
+        logger.error("Could not verify the unique index on %s.%s: %s", collection.name, field, exc)
+        return False
+
 async def run_startup_maintenance():
+    INDEX_FAILURES.clear()
     await repair_legacy_outlet_indexes()
     await sync_system_modules()
     await repair_missing_pos_default_outlets()
-    await db.users.create_index("email", unique=True)
-    await db.users.create_index("id", unique=True)
-    await db.user_mfa.create_index("user_id", unique=True)
-    await db.login_attempts.create_index("updated_at", expireAfterSeconds=86400)
-    await db.clients.create_index("id", unique=True)
-    await db.clients.create_index("email")
-    await db.clients.create_index("business_ids")
-    await db.businesses.create_index("id", unique=True)
-    await db.businesses.create_index("slug", unique=True)
-    await db.outlets.create_index("id")
-    await db.outlets.create_index("business_id")
-    await db.outlets.create_index("qr_restaurant_id")
-    await db.products.create_index("id", unique=True)
-    await db.products.create_index("business_id")
-    await db.products.create_index("outlet_id")
-    await db.products.create_index([("source", 1), ("external_id", 1)])
-    await db.qr_codes.create_index("id", unique=True)
-    await db.qr_codes.create_index("business_id")
-    await db.qr_codes.create_index("outlet_id")
-    await db.qr_codes.create_index("qr_restaurant_id")
-    await db.qr_codes.create_index("token")
-    await db.modules.create_index("slug", unique=True)
-    await db.business_modules.create_index([("business_id", 1), ("module_slug", 1)], unique=True)
-    await db.feature_flags.create_index("business_id")
-    await db.settings.create_index([("business_id", 1), ("key", 1)])
-    await db.audit_logs.create_index([("business_id", 1), ("created_at", -1)])
-    await db.integrations.create_index("business_id")
-    await db.plans.create_index("slug", unique=True)
-    await db.plans.create_index("code")
-    await db.plans.create_index("sort_order")
-    await db.subscriptions.create_index("business_id", unique=True)
+    await ensure_index(db.users, "email", unique=True)
+    await ensure_index(db.users, "id", unique=True)
+    await ensure_index(db.user_mfa, "user_id", unique=True)
+    await ensure_index(db.login_attempts, "updated_at", expireAfterSeconds=86400)
+    await ensure_index(db.clients, "id", unique=True)
+    await ensure_index(db.clients, "email")
+    await ensure_index(db.clients, "business_ids")
+    await ensure_index(db.businesses, "id", unique=True)
+    await ensure_index(db.businesses, "slug", unique=True)
+    await ensure_unique_index(db.outlets, "id")
+    await ensure_index(db.outlets, "business_id")
+    await ensure_index(db.outlets, "qr_restaurant_id")
+    await ensure_index(db.products, "id", unique=True)
+    await ensure_index(db.products, "business_id")
+    await ensure_index(db.products, "outlet_id")
+    await ensure_index(db.products, [("source", 1), ("external_id", 1)])
+    await ensure_index(db.qr_codes, "id", unique=True)
+    await ensure_index(db.qr_codes, "business_id")
+    await ensure_index(db.qr_codes, "outlet_id")
+    await ensure_index(db.qr_codes, "qr_restaurant_id")
+    await ensure_index(db.qr_codes, "token")
+    await ensure_index(db.modules, "slug", unique=True)
+    await ensure_index(db.business_modules, [("business_id", 1), ("module_slug", 1)], unique=True)
+    await ensure_index(db.feature_flags, "business_id")
+    await ensure_index(db.settings, [("business_id", 1), ("key", 1)])
+    await ensure_index(db.audit_logs, [("business_id", 1), ("created_at", -1)])
+    await ensure_index(db.audit_logs, [("created_at", -1)])
+    # Queue claims and dashboards poll these every few seconds; without indexes each poll scans the collection.
+    await ensure_index(db.pos_change_jobs, [("status", 1), ("run_after", 1)])
+    await ensure_index(db.pos_change_jobs, [("status", 1), ("lease_until", 1)])
+    await ensure_index(db.pos_change_jobs, [("business_id", 1), ("created_at", -1)])
+    await ensure_index(db.pos_change_jobs, [("business_id", 1), ("resource", 1), ("status", 1)])
+    await ensure_index(db.pos_privacy_erasures, "business_id")
+    await ensure_index(db.integrations, "business_id")
+    await ensure_index(db.plans, "slug", unique=True)
+    await ensure_index(db.plans, "code")
+    await ensure_index(db.plans, "sort_order")
+    await ensure_index(db.subscriptions, "business_id", unique=True)
     # Each Razorpay event and payment is stored once, even if two deliveries race.
-    await db.billing_events.create_index("event_id", unique=True)
-    await db.billing_payments.create_index("payment_id", unique=True)
-    await db.billing_payments.create_index([("business_id", 1), ("created_at", -1)])
-    await db.subscriptions.create_index("plan_id")
-    await db.features.create_index("code", unique=True)
-    await db.plan_entitlements.create_index([("plan_id", 1), ("feature_code", 1)])
-    await db.plan_limits.create_index([("plan_id", 1), ("limit_code", 1)])
-    await db.addon_catalog.create_index("code", unique=True)
-    await db.addon_entitlements.create_index([("addon_id", 1), ("feature_code", 1)])
-    await db.addon_limits.create_index([("addon_id", 1), ("limit_code", 1)])
-    await db.business_addons.create_index([("business_id", 1), ("addon_id", 1)])
-    await db.business_entitlement_overrides.create_index([("business_id", 1), ("feature_code", 1)], unique=True)
-    await db.business_limit_overrides.create_index([("business_id", 1), ("limit_code", 1)], unique=True)
-    await db.subscription_events.create_index([("business_id", 1), ("created_at", -1)])
-    await db.billing_events.create_index([("business_id", 1), ("created_at", -1)])
-    await db.pos_bridge_sync_runs.create_index([("resource", 1), ("business_id", 1), ("created_at", -1)])
-    await db.pos_bridge_sync_runs.create_index("status")
-    await db.pos_provisioning_jobs.create_index("id", unique=True)
-    await db.pos_profile_jobs.create_index([("status", 1), ("run_after", 1)])
-    await db.pos_product_jobs.create_index([("status", 1), ("run_after", 1)])
-    await db.pos_outlet_jobs.create_index([("status", 1), ("run_after", 1)])
-    await db.pos_reconcile_schedule.create_index([("next_run", 1), ("lease_until", 1)])
-    await db.pos_provisioning_jobs.create_index([("status", 1), ("run_after", 1)])
-    await db.pos_provisioning_jobs.create_index([("business_id", 1), ("created_at", -1)])
+    await ensure_index(db.billing_events, "event_id", unique=True)
+    await ensure_index(db.billing_payments, "payment_id", unique=True)
+    await ensure_index(db.billing_payments, [("business_id", 1), ("created_at", -1)])
+    await ensure_index(db.subscriptions, "plan_id")
+    await ensure_index(db.features, "code", unique=True)
+    await ensure_index(db.plan_entitlements, [("plan_id", 1), ("feature_code", 1)])
+    await ensure_index(db.plan_limits, [("plan_id", 1), ("limit_code", 1)])
+    await ensure_index(db.addon_catalog, "code", unique=True)
+    await ensure_index(db.addon_entitlements, [("addon_id", 1), ("feature_code", 1)])
+    await ensure_index(db.addon_limits, [("addon_id", 1), ("limit_code", 1)])
+    await ensure_index(db.business_addons, [("business_id", 1), ("addon_id", 1)])
+    await ensure_index(db.business_entitlement_overrides, [("business_id", 1), ("feature_code", 1)], unique=True)
+    await ensure_index(db.business_limit_overrides, [("business_id", 1), ("limit_code", 1)], unique=True)
+    await ensure_index(db.subscription_events, [("business_id", 1), ("created_at", -1)])
+    await ensure_index(db.billing_events, [("business_id", 1), ("created_at", -1)])
+    await ensure_index(db.pos_bridge_sync_runs, [("resource", 1), ("business_id", 1), ("created_at", -1)])
+    await ensure_index(db.pos_bridge_sync_runs, "status")
+    await ensure_index(db.pos_provisioning_jobs, "id", unique=True)
+    await ensure_index(db.pos_profile_jobs, [("status", 1), ("run_after", 1)])
+    await ensure_index(db.pos_product_jobs, [("status", 1), ("run_after", 1)])
+    await ensure_index(db.pos_outlet_jobs, [("status", 1), ("run_after", 1)])
+    await ensure_index(db.pos_reconcile_schedule, [("next_run", 1), ("lease_until", 1)])
+    await ensure_index(db.pos_provisioning_jobs, [("status", 1), ("run_after", 1)])
+    await ensure_index(db.pos_provisioning_jobs, [("business_id", 1), ("created_at", -1)])
     for config in POS_ADMIN_RESOURCES.values():
         collection = db[config["collection"]]
-        await collection.create_index("id", unique=True)
-        await collection.create_index("business_id")
-        await collection.create_index("outlet_id")
-        await collection.create_index("status")
-        await collection.create_index("created_at")
-        await collection.create_index("pos_external_id")
+        await ensure_index(collection, "id", unique=True)
+        await ensure_index(collection, "business_id")
+        await ensure_index(collection, "outlet_id")
+        await ensure_index(collection, "status")
+        await ensure_index(collection, "created_at")
+        await ensure_index(collection, "pos_external_id")
     for config in POS_BRIDGE_RESOURCES.values():
         collection = db[config["collection"]]
-        await collection.create_index("pos_external_id")
-        await collection.create_index("pos_synced")
-    logger.info("Database indexes created")
+        await ensure_index(collection, "pos_external_id")
+        await ensure_index(collection, "pos_synced")
+    if INDEX_FAILURES:
+        logger.error("Database index maintenance finished with %d problem(s); see the errors above", len(INDEX_FAILURES))
+    else:
+        logger.info("Database indexes created")
 
 @app.on_event("startup")
 async def startup():

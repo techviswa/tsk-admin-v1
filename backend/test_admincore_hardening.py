@@ -103,6 +103,53 @@ class MfaKeyRotationTests(unittest.TestCase):
             self.assertIsNone(mfa.decrypt_secret(token))
 
 
+class FakeIndexCollection:
+    def __init__(self, name="outlets", duplicates=None, indexes=None, fail=False):
+        self.name = name
+        self.duplicates = duplicates or []
+        self.indexes = indexes or {"_id_": {}}
+        self.fail = fail
+        self.created = []
+        self.dropped = []
+
+    def aggregate(self, pipeline):
+        rows = self.duplicates
+        return SimpleNamespace(to_list=AsyncMock(return_value=rows))
+
+    async def index_information(self):
+        return self.indexes
+
+    async def drop_index(self, name):
+        self.dropped.append(name)
+
+    async def create_index(self, keys, **options):
+        if self.fail:
+            raise server.PyMongoError("conflict")
+        self.created.append((keys, options))
+
+
+class IndexMaintenanceTests(unittest.IsolatedAsyncioTestCase):
+    def setUp(self):
+        server.INDEX_FAILURES.clear()
+
+    async def test_one_failed_index_is_recorded_without_raising(self):
+        self.assertFalse(await server.ensure_index(FakeIndexCollection(fail=True), "id"))
+        self.assertEqual(server.INDEX_FAILURES[0]["collection"], "outlets")
+
+    async def test_plain_index_is_upgraded_when_values_are_unique(self):
+        collection = FakeIndexCollection(indexes={"id_1": {"key": [("id", 1)]}})
+        self.assertTrue(await server.ensure_unique_index(collection, "id"))
+        self.assertEqual(collection.dropped, ["id_1"])
+        self.assertEqual(collection.created, [("id", {"unique": True})])
+
+    async def test_duplicates_keep_a_plain_index_and_are_reported(self):
+        collection = FakeIndexCollection(duplicates=[{"_id": "dup", "count": 2}], indexes={"id_1": {}})
+        await server.ensure_unique_index(collection, "id")
+        self.assertEqual(collection.dropped, [])
+        self.assertEqual(collection.created, [("id", {})])
+        self.assertIn("duplicate", server.INDEX_FAILURES[0]["error"])
+
+
 class ProductionWarningTests(unittest.TestCase):
     def test_warnings_do_not_block_startup(self):
         environ = {
