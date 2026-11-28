@@ -25,51 +25,39 @@ jobs:
     env:
       MONGO_URL: mongodb://localhost:27017
       DB_NAME: admincore_ci
-      JWT_SECRET: github-actions-admincore-ci-secret
-      ADMIN_EMAIL: admin@admin.com
-      ADMIN_PASSWORD: admin123
+      # Disposable CI-only values; never used outside this job.
+      JWT_SECRET: github-actions-admincore-ci-secret-not-for-production
+      ADMIN_EMAIL: ci-admin@example.test
+      ADMIN_PASSWORD: ci-only-disposable-admin-password
+      RUN_PROJECTION_DB_TESTS: "1"
 
     steps:
       - name: Checkout
         uses: actions/checkout@v4
 
-      - name: Set up Python
+      - name: Set up Python (same version as Render, see backend/.python-version)
         uses: actions/setup-python@v5
         with:
-          python-version: "3.11"
+          python-version-file: backend/.python-version
 
       - name: Install backend dependencies
         working-directory: backend
         run: pip install -r requirements-test.txt
 
-      - name: Compile backend
-        run: python -m py_compile backend/server.py backend/test_entitlements.py
+      - name: Compile every backend module
+        run: python -m compileall -q backend
 
-      - name: Run backend entitlement tests
-        run: python backend/test_entitlements.py
-
-      - name: Run sync reliability tests
-        run: python -m unittest discover -s backend -p "test_pos_*.py"
-
-      - name: Run production guards
-        run: python -m unittest discover -s backend -p "test_production_*.py"
-
-      - name: Run business assignment recovery tests
-        run: python -m unittest discover -s backend -p "test_business_assignments.py"
-
-      - name: Run report export tests
-        run: python -m unittest discover -s backend -p "test_report_exports.py"
-
-      - name: Run outlet sync tests
-        run: python -m unittest discover -s backend -p "test_outlet_sync.py"
+      - name: Run every backend test, including real-database checks
+        run: python -m unittest discover -s backend -p "test_*.py"
 
   frontend:
     name: Frontend
     runs-on: ubuntu-latest
 
     env:
-      CI: "false"
-      REACT_APP_BACKEND_URL: http://localhost:8000
+      # Lint warnings fail the build so mistakes are caught before Vercel deploys them.
+      CI: "true"
+      GENERATE_SOURCEMAP: "false"
 
     steps:
       - name: Checkout
@@ -79,18 +67,20 @@ jobs:
         uses: actions/setup-node@v4
         with:
           node-version: "20"
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
 
-      - name: Install frontend dependencies
+      - name: Install frontend dependencies from the lock file
         working-directory: frontend
-        run: npm install --legacy-peer-deps
+        run: npm ci --legacy-peer-deps
+
+      - name: Run frontend tests
+        working-directory: frontend
+        run: npm test -- --watchAll=false --runInBand
 
       - name: Build frontend
         working-directory: frontend
         run: npm run build
-
-      - name: Verify safe backend recovery
-        working-directory: frontend
-        run: npm test -- --watchAll=false --runInBand
 
   coupled:
     name: Both APIs and durable workers
@@ -126,7 +116,7 @@ jobs:
           path: pos
       - uses: actions/setup-python@v5
         with:
-          python-version: "3.11"
+          python-version-file: admin/backend/.python-version
       - uses: actions/setup-node@v4
         with:
           node-version: "22"
