@@ -82,6 +82,28 @@ class BodySizeLimitTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(refused.status_code, 413)
         self.assertEqual(accepted.status_code, 200)
 
+    async def test_app_that_answers_the_refusal_itself_still_completes(self):
+        # FastAPI turns body-read failures into its own 400 and then keeps reading for disconnects.
+        async def parser(scope, receive, send):
+            try:
+                while (await receive()).get("more_body"):
+                    pass
+            except server.RequestBodyTooLarge:
+                await send({"type": "http.response.start", "status": 400, "headers": []})
+                await send({"type": "http.response.body", "body": b"refused", "more_body": True})
+                message = await receive()  # must not raise a second time
+                self.assertEqual(message.get("body", b""), b"")
+                await send({"type": "http.response.body", "body": b""})
+
+        async def chunks():
+            for _ in range(5):
+                yield b"0123456789"
+
+        transport = httpx.ASGITransport(app=server.BodySizeLimitMiddleware(parser, max_bytes=10))
+        async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
+            response = await client.post("/upload", content=chunks())
+        self.assertEqual(response.status_code, 400)
+
 
 class MfaKeyRotationTests(unittest.TestCase):
     def test_secrets_survive_adding_a_dedicated_mfa_key(self):

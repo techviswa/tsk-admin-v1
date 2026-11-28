@@ -7183,13 +7183,19 @@ class BodySizeLimitMiddleware:
             return await self.app(scope, receive, send)
         received = 0
         started = False
+        exceeded = False
 
         async def limited_receive():
-            nonlocal received
+            nonlocal received, exceeded
             message = await receive()
+            if exceeded:
+                # Later reads (a response watching for client disconnect) pass through with the rest of the
+                # upload discarded, so the refusal can still be delivered and nothing accumulates in memory.
+                return {**message, "body": b""} if message["type"] == "http.request" else message
             if message["type"] == "http.request":
                 received += len(message.get("body", b""))
                 if received > self.max_bytes:
+                    exceeded = True
                     raise RequestBodyTooLarge()
             return message
 
@@ -7203,7 +7209,7 @@ class BodySizeLimitMiddleware:
             await self.app(scope, limited_receive, tracking_send)
         except RequestBodyTooLarge:
             if started:
-                raise
+                return  # a refusal is already on its way to the client
             await send({"type": "http.response.start", "status": 413,
                         "headers": [(b"content-type", b"application/json")]})
             await send({"type": "http.response.body", "body": b'{"detail":"Request body too large"}'})
