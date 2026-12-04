@@ -47,7 +47,7 @@ from pos_reconciliation import PosReconciler, import_lease
 from pos_access import tenant_read_scope, membership as pos_membership, management_role
 from pos_product_commands import ProductCommands
 from pos_profile_updates import PosProfileUpdates
-from pos_entitlements import pos_entitlement_payload
+from pos_entitlements import pos_entitlement_payload, FEATURES as POS_FEATURE_CODES, LIMITS as POS_LIMIT_CODES, PLANS as POS_PLAN_MAPPING
 from report_pdf import build_report, render_report_pdf, render_report_csv
 from business_assignments import recover_business_assignments
 from pos_retry import retry_after_seconds, rate_limit_delay
@@ -3559,7 +3559,9 @@ plan_router = APIRouter(prefix="/plans", tags=["plans"])
 @plan_router.get("")
 async def list_plans(request: Request):
     await get_current_user(request)
-    return await db.plans.find({}, {"_id": 0}).sort("sort_order", 1).to_list(20)
+    plans = await db.plans.find({}, {"_id": 0}).sort("sort_order", 1).to_list(20)
+    # The POS enforces plans by its own keys; show staff which one each AdminCore plan becomes.
+    return [{**plan, "pos_plan": POS_PLAN_MAPPING.get(str(plan.get("slug") or "").lower())} for plan in plans]
 
 @plan_router.post("")
 async def create_plan(data: PlanCreate, request: Request):
@@ -3910,6 +3912,216 @@ async def upsert_limit_override(data: LimitOverrideCreate, request: Request):
     await record_subscription_event(data.business_id, "LIMIT_OVERRIDDEN", user, {"limit_code": data.limit_code, "value": data.value})
     await create_audit_log(data.business_id, user["id"], user["email"], "overridden", "limit", data.limit_code, {"before": previous, "after": {"value": data.value}, "reason": reason})
     return {"message": "Limit override saved"}
+
+
+class ReasonBody(BaseModel):
+    reason: str = ""
+
+
+class AddonStatusUpdate(BaseModel):
+    status: str
+    reason: str = ""
+
+
+@subscription_router.get("/business/{business_id}/overrides")
+async def list_business_overrides(business_id: str, request: Request):
+    user = await get_current_user(request)
+    await validate_business_access(user, business_id)
+    return {
+        "entitlement_overrides": await db.business_entitlement_overrides.find({"business_id": business_id}, {"_id": 0}).sort("feature_code", 1).to_list(200),
+        "limit_overrides": await db.business_limit_overrides.find({"business_id": business_id}, {"_id": 0}).sort("limit_code", 1).to_list(100),
+    }
+
+
+@subscription_router.delete("/business/{business_id}/entitlement-overrides/{feature_code}")
+async def delete_entitlement_override(business_id: str, feature_code: str, data: ReasonBody, request: Request):
+    """Removing an override returns the feature to whatever the plan and add-ons grant."""
+    user = await get_current_user(request)
+    require_platform_permission(user, "entitlements.write")
+    await validate_business_access(user, business_id)
+    reason = require_reason(data.reason)
+    previous = await db.business_entitlement_overrides.find_one_and_delete({"business_id": business_id, "feature_code": feature_code}, {"_id": 0})
+    if not previous:
+        raise HTTPException(status_code=404, detail="Override not found")
+    await record_subscription_event(business_id, "ENTITLEMENT_OVERRIDE_REMOVED", user, {"feature_code": feature_code})
+    await create_audit_log(business_id, user["id"], user["email"], "override_removed", "entitlement", feature_code, {"before": previous, "reason": reason})
+    return {"message": "Entitlement override removed"}
+
+
+@subscription_router.delete("/business/{business_id}/limit-overrides/{limit_code}")
+async def delete_limit_override(business_id: str, limit_code: str, data: ReasonBody, request: Request):
+    user = await get_current_user(request)
+    require_platform_permission(user, "entitlements.write")
+    await validate_business_access(user, business_id)
+    reason = require_reason(data.reason)
+    previous = await db.business_limit_overrides.find_one_and_delete({"business_id": business_id, "limit_code": limit_code}, {"_id": 0})
+    if not previous:
+        raise HTTPException(status_code=404, detail="Override not found")
+    await record_subscription_event(business_id, "LIMIT_OVERRIDE_REMOVED", user, {"limit_code": limit_code})
+    await create_audit_log(business_id, user["id"], user["email"], "override_removed", "limit", limit_code, {"before": previous, "reason": reason})
+    return {"message": "Limit override removed"}
+
+
+ADDON_STATUSES = ("active", "cancelled")
+
+
+@subscription_router.put("/addons/{addon_grant_id}")
+async def update_business_addon(addon_grant_id: str, data: AddonStatusUpdate, request: Request):
+    """Cancel (or reactivate) a granted add-on. Grants are kept for history, never deleted."""
+    user = await get_current_user(request)
+    require_platform_permission(user, "entitlements.write")
+    if data.status not in ADDON_STATUSES:
+        raise HTTPException(status_code=400, detail=f"status must be one of: {', '.join(ADDON_STATUSES)}")
+    grant = await db.business_addons.find_one({"id": addon_grant_id}, {"_id": 0})
+    if not grant:
+        raise HTTPException(status_code=404, detail="Add-on grant not found")
+    await validate_business_access(user, grant["business_id"])
+    reason = require_reason(data.reason)
+    if grant.get("status") == data.status:
+        return grant
+    now_ts = datetime.now(timezone.utc).isoformat()
+    await db.business_addons.update_one({"id": addon_grant_id}, {"$set": {"status": data.status, "updated_at": now_ts}})
+    event = "ADDON_CANCELLED" if data.status == "cancelled" else "ADDON_REACTIVATED"
+    await record_subscription_event(grant["business_id"], event, user, {"addon_code": grant.get("addon_code")})
+    await create_audit_log(grant["business_id"], user["id"], user["email"], data.status, "business_addon", addon_grant_id,
+                           {"addon": grant.get("addon_code"), "before": grant.get("status"), "reason": reason})
+    return {**grant, "status": data.status, "updated_at": now_ts}
+
+
+@subscription_router.get("/lifecycle/config")
+async def subscription_lifecycle_config(request: Request):
+    user = await get_current_user(request)
+    require_platform_permission(user, "subscriptions.read")
+    from subscription_lifecycle import expiry_mode, grace_days
+    return {"mode": expiry_mode(), "grace_days": grace_days(), "setting": "SUBSCRIPTION_AUTO_EXPIRY",
+            "grace_setting": "SUBSCRIPTION_GRACE_DAYS"}
+
+
+async def read_live_pos_tenant(business: dict) -> dict:
+    """The POS's own view of a tenant (plan, features, limits, usage). Never raises: failures are reported."""
+    if not POS_CORE_API_BASE_URL:
+        return {"available": False, "reason": "POS bridge is not configured"}
+    if not business.get("pos_external_id") or not business.get("pos_tenant_id"):
+        return {"available": False, "reason": "This business is not linked to a POS tenant"}
+    try:
+        headers = await pos_headers_for_admin_business(business["id"])
+        result = await pos_core_session_request("GET", f"admincore/tenants/{business['pos_external_id']}",
+                                                extra_headers=headers, use_login=False)
+    except HTTPException as exc:
+        return {"available": False, "reason": "The POS did not answer", "cause": compact_bridge_error_detail(exc.detail)}
+    data = result.get("data", result) if isinstance(result, dict) else {}
+    plan = data.get("plan") or {}
+    return {
+        "available": True,
+        "plan": plan.get("key") if isinstance(plan, dict) else plan,
+        "plan_name": plan.get("name") if isinstance(plan, dict) else None,
+        "subscription": data.get("subscription") or {},
+        "enabled_features": sorted(data.get("enabled_features") or []),
+        "limits": plan.get("limits") if isinstance(plan, dict) else None,
+        "limits_enforced": data.get("limits_enforced"),
+        "usage": data.get("usage") or {},
+    }
+
+
+class PosFeatureChange(BaseModel):
+    business: dict[str, bool] = {}
+    outlets: dict[str, dict[str, bool]] = {}
+    reason: str = ""
+    expected_version: Optional[str] = None
+
+
+async def pos_feature_control_target(business: dict) -> tuple[dict, str]:
+    """Headers and POS path for a linked business whose POS supports feature control (capability feature_control)."""
+    if not POS_CORE_API_BASE_URL or not business.get("pos_external_id") or not business.get("pos_tenant_id"):
+        raise HTTPException(status_code=409, detail={"code": "POS_NOT_LINKED", "message": "This business is not linked to a POS tenant"})
+    headers = await pos_headers_for_admin_business(business["id"])
+    capabilities = await pos_core_session_request("GET", "admincore/capabilities", extra_headers=headers, use_login=False)
+    capabilities = capabilities.get("data", capabilities) if isinstance(capabilities, dict) else {}
+    if capabilities.get("feature_control") != 1:
+        raise HTTPException(status_code=409, detail={"code": "POS_FEATURE_CONTROL_UNSUPPORTED",
+                                                     "message": "The POS has not been updated to accept feature switches from AdminCore yet"})
+    return headers, f"admincore/tenants/{business['pos_external_id']}/features"
+
+
+@business_router.get("/{business_id}/pos-features")
+async def read_business_pos_features(business_id: str, request: Request):
+    """The POS's business and per-outlet feature switches. Reports, never raises, when the POS cannot provide them."""
+    user = await get_current_user(request)
+    require_platform_permission(user, "subscriptions.read")
+    business = await validate_business_access(user, business_id)
+    try:
+        headers, path = await pos_feature_control_target(business)
+        result = await pos_core_session_request("GET", path, params={"tenant_id": business["pos_tenant_id"]},
+                                                extra_headers=headers, use_login=False)
+    except HTTPException as exc:
+        detail = compact_bridge_error_detail(exc.detail)
+        return {"available": False, "code": detail.get("code"), "reason": detail.get("message") or "The POS did not answer"}
+    return {"available": True, **(result.get("data", result) if isinstance(result, dict) else {})}
+
+
+@business_router.put("/{business_id}/pos-features")
+async def change_business_pos_features(business_id: str, body: PosFeatureChange, request: Request):
+    """Switch POS features on or off for the whole business or single outlets. Only within the plan: features
+    outside the plan are granted with an entitlement override, so AdminCore stays the one source of truth."""
+    user = await get_current_user(request)
+    require_platform_permission(user, "entitlements.write")
+    reason = require_reason(body.reason)
+    if len(reason) > 500:
+        raise HTTPException(status_code=400, detail="Keep the reason under 500 characters")
+    if not body.business and not any(body.outlets.values()):
+        raise HTTPException(status_code=400, detail="Choose at least one feature to change")
+    business = await validate_business_access(user, business_id)
+    headers, path = await pos_feature_control_target(business)
+    payload = {
+        "tenant_id": business["pos_tenant_id"], "request_id": f"fc_{uuid.uuid4().hex}",
+        "business": body.business, "outlets": {k: v for k, v in body.outlets.items() if v},
+        "allow_outside_plan": False, "reason": reason,
+        "actor": {"id": user["id"], "email": user.get("email"), "name": user.get("name") or user.get("email")},
+    }
+    if body.expected_version:
+        payload["expected_version"] = body.expected_version
+    result = await pos_core_session_request("PUT", path, json=payload, extra_headers=headers, use_login=False)
+    data = result.get("data", result) if isinstance(result, dict) else {}
+    await create_audit_log(business_id, user["id"], user["email"], "pos_features_changed", "business", business_id,
+                           {"reason": reason, "request_id": payload["request_id"], "changed": data.get("changed", [])})
+    return {"available": True, **data}
+
+
+@business_router.get("/{business_id}/pos-control")
+async def business_pos_control(business_id: str, request: Request):
+    """What AdminCore grants a business, what was last delivered to the POS, and what the POS reports live."""
+    user = await get_current_user(request)
+    require_platform_permission(user, "subscriptions.read")
+    business = await validate_business_access(user, business_id)
+    entitlements = await get_business_entitlements(business_id)
+    desired = pos_entitlement_payload(entitlements) if entitlements.get("subscription_active") else None
+    job = await db.pos_change_jobs.find_one({"_id": f"pos-snapshot:{business_id}:tenant-entitlements"},
+                                             {"_id": 0, "status": 1, "attempts": 1, "updated_at": 1, "finished_at": 1, "run_after": 1, "last_error": 1})
+    applied = business.get("pos_entitlements_applied")
+    live = await read_live_pos_tenant(business)
+    in_sync = None
+    if desired is not None and live.get("available"):
+        in_sync = (desired.get("plan") == live.get("plan")
+                   and sorted(desired.get("enabled_features") or []) == live.get("enabled_features"))
+    addons = await db.business_addons.find({"business_id": business_id}, {"_id": 0}).sort("created_at", -1).to_list(200)
+    return {
+        "business": {k: business.get(k) for k in ("id", "name", "status", "plan", "pos_external_id", "pos_tenant_id")},
+        "subscription": entitlements.get("subscription"),
+        "plan": {k: (entitlements.get("plan") or {}).get(k) for k in ("id", "name", "slug", "pricing")},
+        "subscription_active": entitlements.get("subscription_active"),
+        "desired": desired,
+        "applied": applied,
+        "delivery": job,
+        "live": live,
+        "in_sync": in_sync,
+        "feature_catalog": [{"key": key, "admin_codes": list(codes)} for key, codes in POS_FEATURE_CODES.items()],
+        "limit_catalog": [{"key": key, "admin_code": code} for key, code in POS_LIMIT_CODES.items()],
+        "plan_mapping": POS_PLAN_MAPPING,
+        "admin_features": entitlements.get("features"),
+        "admin_limits": entitlements.get("limits"),
+        "sources": entitlements.get("sources"),
+        "addons": addons,
+    }
 
 
 # ===================================================================
@@ -6105,6 +6317,22 @@ async def proxy_pos_bridge_resource(resource: str, request: Request, business_id
         payload = None
     return {"resource": resource, "rows": rows, "raw": payload}
 
+def pos_resource_not_provided(exc: HTTPException) -> bool:
+    """True when the POS answered that it does not export this resource (400 UNSUPPORTED_SYNC_RESOURCE)."""
+    return exc.status_code == 400 and "UNSUPPORTED_SYNC_RESOURCE" in json.dumps(exc.detail, default=str)
+
+
+async def record_pos_resource_not_provided(resource, config, business_id, user, now_ts):
+    """The POS stopped exporting this area (it used to send placeholder rows). Hide what was imported earlier and
+    record an honest "not provided" run, instead of a failure that would be retried forever."""
+    await db[config["collection"]].update_many(
+        {"business_id": business_id, "source_present": {"$ne": False}},
+        {"$set": {"source_present": False, "source_removed_reason": "not_provided_by_pos", "source_removed_at": now_ts}})
+    sync_run = await record_pos_bridge_sync_run(resource, business_id, user, "not_provided", 0, 0, [], now_ts)
+    return {"resource": resource, "synced": [], "errors": [], "count": 0, "error_count": 0,
+            "status": "not_provided", "sync_run": sync_run}
+
+
 @pos_bridge_router.post("/sync/{resource}")
 async def sync_pos_bridge_resource(resource: str, request: Request, business_id: Optional[str] = Query(None)):
     user = await get_pos_bridge_request_user(request)
@@ -6131,6 +6359,8 @@ async def perform_manual_pos_import(resource: str, request: Request, business_id
     try:
         payload = await pos_bridge_request(resource, params, business_id=local_business_id)
     except HTTPException as exc:
+        if pos_resource_not_provided(exc):
+            return await record_pos_resource_not_provided(resource, config, local_business_id, user, now_ts)
         detail = compact_bridge_error_detail(exc.detail)
         errors = [{"resource": resource, "reason": bridge_error_message(detail), "detail": detail}]
         sync_run = await record_pos_bridge_sync_run(resource, local_business_id, user, "failed", 0, 1, errors, now_ts)
@@ -6210,6 +6440,8 @@ async def import_pos_snapshot(resource: str, business_id: Optional[str], user: d
     try:
         payload = await pos_bridge_request(resource, {}, business_id=local_business_id)
     except HTTPException as exc:
+        if pos_resource_not_provided(exc):
+            return await record_pos_resource_not_provided(resource, config, local_business_id, user, now_ts)
         detail = compact_bridge_error_detail(exc.detail)
         errors = [{"resource": resource, "reason": bridge_error_message(detail), "detail": detail}]
         sync_run = await record_pos_bridge_sync_run(resource, local_business_id, user, "failed", 0, 1, errors, now_ts)
@@ -6321,6 +6553,8 @@ async def process_pos_change(resource, business_id, event=None):
         return {"status": "success", "error_count": 0}
     user = await get_pos_bridge_system_user()
     result = await sync_pos_bridge_resource_for_system(resource, business_id, user)
+    if result.get("status") == "not_provided":  # a finished job, not a failure to retry
+        return {**result, "status": "success", "outcome": "not_provided"}
     if result.get("error_count") or result.get("status") != "success":
         return result
     if event and event.get("action") == "snapshot":

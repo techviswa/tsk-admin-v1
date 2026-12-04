@@ -1,7 +1,7 @@
 import { useState, createContext, useContext, useEffect, useCallback, useRef, Suspense } from 'react';
 import { Outlet, Link, useLocation, useNavigate } from 'react-router-dom';
 import { useAuth } from '@/contexts/AuthContext';
-import { isPlatformStaff } from '@/lib/permissions';
+import { isPlatformStaff, hasPlatformPermission } from '@/lib/permissions';
 import api from '@/lib/api';
 import DevelopmentEnvironment from '@/components/DevelopmentEnvironment';
 import { Button } from '@/components/ui/button';
@@ -11,7 +11,7 @@ import { Sheet, SheetContent, SheetTrigger } from '@/components/ui/sheet';
 import { ScrollArea } from '@/components/ui/scroll-area';
 import {
   LayoutDashboard, Building2, MapPin, Blocks, Shield, Settings,
-  Flag, Activity, Plug, ChevronDown, LogOut, Menu, Store, CreditCard, Receipt, Package, Users
+  Flag, Activity, Plug, ChevronDown, LogOut, Menu, Store, CreditCard, Receipt, Package, Users, SlidersHorizontal, HeartPulse
 } from 'lucide-react';
 import { POS_ADMIN_NAV } from '@/lib/posAdminNav';
 import { ROUTE_MODULES, enabledModuleSet, isModuleEnabled as hasModule } from '@/lib/moduleAccess';
@@ -38,10 +38,12 @@ const NAV_ITEMS = [
   { type: 'separator', label: 'Billing' },
   { label: 'Plans', icon: CreditCard, path: '/plans' },
   { label: 'Subscriptions', icon: Receipt, path: '/subscriptions', moduleSlug: ROUTE_MODULES['/subscriptions'] },
+  { label: 'Business Control', icon: SlidersHorizontal, path: '/business-control', permission: 'subscriptions.read' },
   { type: 'separator', label: 'Monitoring' },
   { label: 'Audit Logs', icon: Activity, path: '/audit-logs', moduleSlug: ROUTE_MODULES['/audit-logs'] },
   { label: 'Integrations', icon: Plug, path: '/integrations', moduleSlug: ROUTE_MODULES['/integrations'] },
   { label: 'POS Bridge', icon: Plug, path: '/pos-bridge', moduleSlug: ROUTE_MODULES['/pos-bridge'] },
+  { label: 'System Health', icon: HeartPulse, path: '/system-health', permission: 'audit.read' },
   { type: 'separator', label: 'Account' },
   { label: 'Security', icon: Shield, path: '/security' },
 ];
@@ -129,7 +131,7 @@ export default function DashboardLayout() {
   };
 
   const moduleEnabled = (moduleSlug) => !selectedBusiness || modulesLoading || isPlatformStaff(user) || hasModule(moduleSet, moduleSlug);
-  const navEnabled = item => moduleEnabled(item.moduleSlug) && (!item.path?.startsWith('/pos-admin/') || posResources === null || posResources.has(item.path.split('/').pop()));
+  const navEnabled = item => (!item.permission || hasPlatformPermission(user, item.permission)) && moduleEnabled(item.moduleSlug) && (!item.path?.startsWith('/pos-admin/') || posResources === null || posResources.has(item.path.split('/').pop()));
   const visibleNavItems = NAV_ITEMS.filter((item, index, items) => {
     if (item.type !== 'separator') {
       return navEnabled(item);

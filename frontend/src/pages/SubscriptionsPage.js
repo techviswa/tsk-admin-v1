@@ -12,6 +12,8 @@ import { Card, CardContent } from '@/components/ui/card';
 import { Progress } from '@/components/ui/progress';
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
 import { useBusiness } from '@/components/layout/DashboardLayout';
+import { useAuth } from '@/contexts/AuthContext';
+import { hasPlatformPermission } from '@/lib/permissions';
 import { Receipt, MoreHorizontal, ArrowUpDown, XCircle, PlayCircle, PauseCircle, MapPin, Users, Blocks, Plug, Building2, CalendarDays, Link2, IndianRupee } from 'lucide-react';
 
 const STATUS_COLORS = {
@@ -20,6 +22,12 @@ const STATUS_COLORS = {
   expired: 'bg-red-100 text-red-700 border-red-200',
   cancelled: 'bg-zinc-100 text-zinc-600 border-zinc-200',
   suspended: 'bg-amber-100 text-amber-700 border-amber-200',
+};
+
+const LIFECYCLE_TEXT = {
+  off: 'Off: statuses change only when staff or Razorpay change them',
+  trials: 'Trials expire automatically at their end date',
+  all: 'Trials and unpaid periods expire automatically',
 };
 
 function UsageBar({ label, used, max, icon: Icon }) {
@@ -51,6 +59,26 @@ export default function SubscriptionsPage() {
   const [detailBizId, setDetailBizId] = useState(null);
   const [form, setForm] = useState({ plan_id: '', billing_cycle: 'monthly', status: 'active' });
   const [billing, setBilling] = useState(null);
+  const { user } = useAuth();
+  const [lifecycle, setLifecycle] = useState(null);
+  const [lifecycleRunning, setLifecycleRunning] = useState(false);
+
+  useEffect(() => {
+    api.get('/subscriptions/lifecycle/config').then(({ data }) => setLifecycle(data)).catch(() => setLifecycle(null));
+  }, []);
+
+  const runLifecycle = async () => {
+    setLifecycleRunning(true);
+    try {
+      const { data } = await api.post('/subscriptions/lifecycle/run');
+      const changed = Number(data?.changed || 0);
+      const failed = Number(data?.failed || 0);
+      if (failed) toast.error(`${failed} subscription(s) could not be updated because the POS did not answer. They will be retried.`);
+      else toast.success(changed ? `${changed} subscription(s) updated` : 'Checked: nothing needed to change');
+      refresh();
+    } catch (err) { toast.error(formatApiError(err)); }
+    finally { setLifecycleRunning(false); }
+  };
 
   useEffect(() => {
     const fetchData = async () => {
@@ -140,6 +168,22 @@ export default function SubscriptionsPage() {
         <h1 className="text-2xl font-heading font-semibold text-zinc-950 tracking-tight">Subscriptions</h1>
         <p className="text-sm text-zinc-500 mt-0.5">Manage business plan assignments, billing cycles, and entitlements</p>
       </div>
+
+      {lifecycle && (
+        <Card className="shadow-sm" data-testid="lifecycle-card">
+          <CardContent className="p-4 flex flex-wrap items-center gap-3 justify-between">
+            <div className="text-sm">
+              <span className="font-medium text-zinc-900">Automatic expiry: </span>
+              <span className="text-zinc-700">{LIFECYCLE_TEXT[lifecycle.mode] || lifecycle.mode}</span>
+              {lifecycle.mode === 'all' && <span className="text-zinc-500"> · {lifecycle.grace_days}-day grace period</span>}
+              <p className="text-xs text-zinc-500 mt-0.5">Changed with the {lifecycle.setting} server setting.</p>
+            </div>
+            {hasPlatformPermission(user, 'subscriptions.write') && lifecycle.mode !== 'off' && (
+              <Button variant="outline" size="sm" onClick={runLifecycle} disabled={lifecycleRunning}>{lifecycleRunning ? 'Checking…' : 'Run expiry check now'}</Button>
+            )}
+          </CardContent>
+        </Card>
+      )}
 
       {/* Entitlements Detail Panel */}
       {entitlements && detailBizId && (
