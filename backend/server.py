@@ -6641,6 +6641,22 @@ pos_outlet_commands = ProductCommands(db, push_admin_outlet_to_pos, delete_admin
     ready=pos_import_worker_ready, resource="outlets", fields=("name", "code", "manager_name", "phone", "status"), authorize=queued_pos_actor_headers)
 
 
+ENTITLEMENT_RETRY_COOLDOWN_SECONDS = int(os.environ.get("POS_ENTITLEMENT_RETRY_COOLDOWN_SECONDS", "900"))
+
+
+def entitlement_retry_due(job: dict, now: Optional[datetime] = None) -> bool:
+    """A plan change must reach the POS even after an outage longer than one retry budget: a failed delivery is
+    tried again once the cool-down has passed since it gave up."""
+    finished = job.get("finished_at") or job.get("updated_at")
+    try:
+        finished_at = datetime.fromisoformat(str(finished).replace("Z", "+00:00"))
+    except ValueError:
+        return True
+    if finished_at.tzinfo is None:
+        finished_at = finished_at.replace(tzinfo=timezone.utc)
+    return ((now or datetime.now(timezone.utc)) - finished_at).total_seconds() >= ENTITLEMENT_RETRY_COOLDOWN_SECONDS
+
+
 async def reconcile_pos_entitlements():
     """Persist changed grants for the durable worker; never provision unknown tenants."""
     if not POS_CORE_API_BASE_URL:
@@ -6654,8 +6670,8 @@ async def reconcile_pos_entitlements():
         payload = pos_entitlement_payload(entitlements)
         if payload != business.get("pos_entitlements_applied"):
             previous = await db.pos_change_jobs.find_one({"_id": f"pos-snapshot:{business['id']}:tenant-entitlements"})
-            if previous and previous.get("status") == "failed":
-                continue  # Preserve the failure and bounded retry count for explicit recovery.
+            if previous and previous.get("status") == "failed" and not entitlement_retry_due(previous):
+                continue  # Keep the failure visible; it is retried after a cool-down, not in a tight loop.
             await pos_sync_worker.enqueue_snapshot("tenant-entitlements", business["id"], priority=100)
 
 

@@ -223,5 +223,17 @@ class QrStudioMappingTests(unittest.TestCase):
         self.assertNotIn("reports", features)
 
 
+
+class EntitlementRetryTests(unittest.TestCase):
+    def test_failed_delivery_is_retried_only_after_the_cool_down(self):
+        from datetime import datetime, timedelta, timezone
+        now = datetime(2026, 12, 4, 17, 0, tzinfo=timezone.utc)
+        recent = {"status": "failed", "finished_at": (now - timedelta(minutes=5)).isoformat()}
+        old = {"status": "failed", "finished_at": (now - timedelta(minutes=16)).isoformat()}
+        self.assertFalse(server.entitlement_retry_due(recent, now))
+        self.assertTrue(server.entitlement_retry_due(old, now))
+        self.assertTrue(server.entitlement_retry_due({"status": "failed"}, now))
+
+
 if __name__ == "__main__":
     unittest.main()
