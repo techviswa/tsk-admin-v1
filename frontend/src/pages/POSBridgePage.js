@@ -20,6 +20,7 @@ const SYNC_STATUS_CLASSES = {
   success: 'bg-emerald-50 text-emerald-700 border-emerald-200',
   partial: 'bg-amber-50 text-amber-700 border-amber-200',
   failed: 'bg-red-50 text-red-700 border-red-200',
+  not_provided: 'bg-zinc-50 text-zinc-500 border-zinc-200',
 };
 
 const POS_BRIDGE_TIMEOUT_MS = 25000;
@@ -279,7 +280,7 @@ export default function POSBridgePage() {
                           {resource.last_sync.status === 'success' && <CheckCircle2 className="h-3 w-3 mr-1" />}
                           {resource.last_sync.status === 'partial' && <AlertCircle className="h-3 w-3 mr-1" />}
                           {resource.last_sync.status === 'failed' && <XCircle className="h-3 w-3 mr-1" />}
-                          {resource.last_sync.status}
+                          {resource.last_sync.status === 'not_provided' ? 'Not provided by POS' : resource.last_sync.status}
                         </Badge>
                         {(resource.last_sync.errors || []).length > 0 && (
                           <p className="max-w-72 truncate text-xs text-red-600" title={errorText(resource.last_sync.errors[0])}>

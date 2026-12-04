@@ -30,9 +30,11 @@ const LIMIT_LABELS = {
   max_integrations: { label: 'Integrations', icon: Plug },
 };
 
+const formatRupees = (value) => `₹${Number(value).toLocaleString('en-IN')}`;
+
 const DEFAULT_FORM = {
   name: '', slug: '', description: '', trial_days: 14,
-  pricing: { monthly: 0, yearly: 0, currency: 'USD' },
+  pricing: { monthly: 0, yearly: 0, currency: 'INR' },
   limits: { max_outlets: 1, max_users: 3, max_modules: 3, max_integrations: 0, max_products: 500, max_transactions_monthly: 1000 },
   included_modules: [],
   features: { white_label: false, api_access: false, priority_support: false, custom_domain: false, audit_logs: false, advanced_analytics: false },
@@ -121,7 +123,7 @@ export default function PlansPage() {
   };
 
   const setLimit = (key, value) => setForm(prev => ({ ...prev, limits: { ...prev.limits, [key]: parseInt(value) || 0 } }));
-  const setPrice = (key, value) => setForm(prev => ({ ...prev, pricing: { ...prev.pricing, [key]: parseFloat(value) || 0 } }));
+  const setPrice = (key, value) => setForm(prev => ({ ...prev, pricing: { ...prev.pricing, currency: 'INR', [key]: parseFloat(value) || 0 } }));
   const setFeature = (key, value) => setForm(prev => ({ ...prev, features: { ...prev.features, [key]: value } }));
 
   const TIER_COLORS = { free: 'border-zinc-300', starter: 'border-blue-300', pro: 'border-violet-300', enterprise: 'border-amber-300' };
@@ -172,11 +174,22 @@ export default function PlansPage() {
                 </div>
 
                 <div className="mb-4">
-                  <span className="text-2xl font-bold text-zinc-900 font-heading">${plan.pricing?.monthly || 0}</span>
-                  <span className="text-xs text-zinc-400">/mo</span>
-                  {plan.pricing?.yearly > 0 && (
-                    <span className="text-xs text-zinc-400 ml-2">(${plan.pricing.yearly}/yr)</span>
+                  {Number(plan.pricing?.monthly) > 0 ? (
+                    <>
+                      <span className="text-2xl font-bold text-zinc-900 font-heading">{formatRupees(plan.pricing.monthly)}</span>
+                      <span className="text-xs text-zinc-400">/mo</span>
+                      {plan.pricing?.yearly > 0 && (
+                        <span className="text-xs text-zinc-400 ml-2">({formatRupees(plan.pricing.yearly)}/yr)</span>
+                      )}
+                    </>
+                  ) : plan.slug === 'free' ? (
+                    <span className="text-2xl font-bold text-zinc-900 font-heading">Free</span>
+                  ) : (
+                    <span className="text-sm font-medium text-amber-700" title="Set a price to sell this plan online through Razorpay">No price set: assign by hand</span>
                   )}
+                  <p className="text-xs text-zinc-500 mt-1" data-testid={`plan-pos-${plan.slug}`}>
+                    {plan.pos_plan ? <>Runs in the POS as <span className="font-medium capitalize text-zinc-700">{plan.pos_plan}</span></> : <span className="text-amber-700">Not mapped to a POS plan</span>}
+                  </p>
                 </div>
 
                 {plan.trial_days > 0 && (
@@ -243,9 +256,9 @@ export default function PlansPage() {
               <div className="space-y-4">
                 <p className="text-[11px] font-semibold uppercase tracking-widest text-zinc-400">Pricing</p>
                 <div className="grid grid-cols-3 gap-3">
-                  <div className="space-y-1.5"><Label className="text-xs">Monthly ($)</Label><Input type="number" min={0} step={0.01} value={form.pricing.monthly} onChange={e => setPrice('monthly', e.target.value)} data-testid="plan-price-monthly" /></div>
-                  <div className="space-y-1.5"><Label className="text-xs">Yearly ($)</Label><Input type="number" min={0} step={0.01} value={form.pricing.yearly} onChange={e => setPrice('yearly', e.target.value)} data-testid="plan-price-yearly" /></div>
-                  <div className="space-y-1.5"><Label className="text-xs">Currency</Label><Input value={form.pricing.currency} onChange={e => setPrice('currency', e.target.value)} /></div>
+                  <div className="space-y-1.5"><Label className="text-xs">Monthly (₹)</Label><Input type="number" min={0} step={0.01} value={form.pricing.monthly} onChange={e => setPrice('monthly', e.target.value)} data-testid="plan-price-monthly" /></div>
+                  <div className="space-y-1.5"><Label className="text-xs">Yearly (₹)</Label><Input type="number" min={0} step={0.01} value={form.pricing.yearly} onChange={e => setPrice('yearly', e.target.value)} data-testid="plan-price-yearly" /></div>
+                  <div className="space-y-1.5"><Label className="text-xs">Currency</Label><Input value="INR" readOnly disabled title="Razorpay charges plans in Indian rupees" /></div>
                 </div>
               </div>
 

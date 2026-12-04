@@ -37,7 +37,7 @@ const SUMMARY_CARDS = [
 ];
 
 function money(value) {
-  return new Intl.NumberFormat(undefined, { style: 'currency', currency: 'USD' }).format(Number(value || 0));
+  return new Intl.NumberFormat('en-IN', { style: 'currency', currency: 'INR' }).format(Number(value || 0));
 }
 
 function ControlCard({ module, icon: Icon }) {

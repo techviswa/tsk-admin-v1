@@ -13,16 +13,18 @@ FEATURES = {
     "outlet-inventory-allocation": ("inventory.stock_transfer",),
     "outlet-purchase-orders": ("suppliers.basic", "suppliers.advanced"),
     "delivery-route-plan": ("delivery.advanced",),
+    "qr-studio": ("qr.dynamic", "qr.ordering", "qr.custom_branding"),
 }
 LIMITS = {"outlets": "outlets.max", "staff": "users.max", "products": "products.max",
           "qr_tables": "qr_codes.max", "monthly_orders": "transactions.monthly"}
 PLANS = {"free": "starter", "starter": "starter", "pro": "growth",
          "business": "enterprise", "enterprise": "enterprise"}
-MODULES = {"billing": "pos", "products": "products", "reports": "reports",
+MODULES = {"billing": "pos", "products": "products", "reports": "analytics",
            "staff": "staff", "table-management": "tables", "kot": "kitchen",
            "inventory": "inventory", "barcode": "products",
            "batch-tracking": "inventory", "outlet-inventory-allocation": "inventory",
-           "outlet-purchase-orders": "suppliers", "delivery-route-plan": "delivery"}
+           "outlet-purchase-orders": "suppliers_purchasing", "delivery-route-plan": "delivery",
+           "qr-studio": "qr_codes"}
 
 
 def pos_entitlement_payload(entitlements):
