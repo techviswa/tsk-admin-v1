@@ -15,6 +15,22 @@ OPERATIONS = {
     "menu-pricing": ("Menu Pricing / Happy Hours", "products", ["active", "inactive"]),
     "guest-feedback": ("Guest Feedback", "analytics", ["received"]),
     "table-assistance": ("Table Assistance", "tables", ["pending", "accepted", "resolved", "cancelled", "expired"]),
+    # Phase 1 exports (docs/pos-phase1-contract.md section 1). An older POS answers UNSUPPORTED_SYNC_RESOURCE,
+    # which AdminCore records as "Not provided by POS".
+    "cashier-shifts": ("Cashier Shifts", "billing", ["open", "closed"]),
+    "shift-swaps": ("Shift Swaps", "staff", ["pending", "approved", "rejected", "cancelled"]),
+    "inventory-batches": ("Inventory Batches", "inventory", ["active", "near_expiry", "expired", "depleted"]),
+    "qr-links": ("QR Studio Links", "qr_codes", ["active", "inactive"]),
+    "qr-link-scans": ("QR Scans", "qr_codes", ["recorded"]),
+    "qr-brands": ("QR Menu Branding", "qr_codes", ["active"]),
+    "dining-areas": ("Dining Areas", "tables", ["active", "inactive"]),
+    "payment-gateway": ("Payment Gateway", "payments", ["enabled", "incomplete", "disabled"]),
+    "marketing-templates": ("Marketing Templates", "customers", ["active"]),
+    "marketing-config": ("Marketing Channels", "customers", ["enabled", "disabled"]),
+    "pay-profiles": ("Pay Profiles", "staff", ["active", "inactive"]),
+    "report-schedules": ("Report Schedules", "analytics", ["active", "paused"]),
+    "printer-jobs": ("Printer Jobs", "hardware_printers", ["queued", "printing", "completed", "failed"]),
+    "backup-status": ("Backup Status", "audit_security", ["verified", "failed", "never"]),
 }
 
 

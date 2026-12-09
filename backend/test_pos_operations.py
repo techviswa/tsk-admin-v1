@@ -28,7 +28,7 @@ class OperationsTests(unittest.IsolatedAsyncioTestCase):
             await server.reconcile_complete_pos_snapshot("products", {}, {"meta": {"pagination": {"has_more": True}}}, [], [], "b", "now")
         scope.assert_not_awaited()
     async def test_read_poll_does_not_reset_exhausted_sync_retries(self):
-        collection = SimpleNamespace(find_one=AsyncMock(return_value={"status": "failed"}), find_one_and_update=AsyncMock())
+        collection = SimpleNamespace(find_one=AsyncMock(return_value={"status": "failed", "finished_at": __import__("datetime").datetime.now(__import__("datetime").timezone.utc).isoformat()}), find_one_and_update=AsyncMock())
         result = await PosSyncWorker(collection, AsyncMock()).enqueue_snapshot("payroll", "b", fresh_for_seconds=60)
         self.assertEqual(result["status"], "failed")
         collection.find_one_and_update.assert_not_awaited()

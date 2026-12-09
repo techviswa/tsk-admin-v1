@@ -25,6 +25,17 @@ def timestamp():
     return datetime.now(timezone.utc).isoformat()
 
 
+def failed_long_enough(job, seconds):
+    finished = job.get("finished_at") or job.get("updated_at")
+    try:
+        finished_at = datetime.fromisoformat(str(finished).replace("Z", "+00:00"))
+    except ValueError:
+        return True
+    if finished_at.tzinfo is None:
+        finished_at = finished_at.replace(tzinfo=timezone.utc)
+    return datetime.now(timezone.utc) - finished_at >= timedelta(seconds=seconds)
+
+
 class PosSyncWorker:
     def __init__(self, collection, processor, ready=None, timeout_seconds=300, resources=None):
         self.collection = collection
@@ -38,9 +49,10 @@ class PosSyncWorker:
         now = timestamp()
         if fresh_for_seconds:
             recent = await self.collection.find_one({"_id": job_id})
-            if recent and recent.get("status") == "failed":
-                # A list refresh must not restart an exhausted retry budget.
-                # Explicit refresh requests use fresh_for_seconds=0 to retry.
+            if recent and recent.get("status") == "failed" and not failed_long_enough(recent, fresh_for_seconds):
+                # A list refresh must not restart an exhausted retry budget straight away; once the same
+                # freshness window has passed since it gave up, it is tried again so an outage cannot
+                # stop a resource from syncing forever. Explicit refreshes (fresh_for_seconds=0) retry now.
                 return recent
             cutoff = (datetime.now(timezone.utc) - timedelta(seconds=fresh_for_seconds)).isoformat()
             if recent and recent.get("status") == "synced" and (recent.get("finished_at") or "") >= cutoff:

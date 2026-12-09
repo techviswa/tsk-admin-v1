@@ -70,3 +70,13 @@ class SyncWorkerRetryTests(unittest.IsolatedAsyncioTestCase):
             "_id": "job", "resource": "products", "business_id": "a", "attempts": 5}), update_one=AsyncMock())
         result = await PosSyncWorker(collection, AsyncMock(side_effect=ValueError("invalid scope"))).run_once()
         self.assertEqual(result["status"], "failed")
+
+
+class FailedSnapshotRetryTests(unittest.TestCase):
+    def test_a_failed_snapshot_is_scheduled_again_after_the_freshness_window(self):
+        from datetime import datetime, timedelta, timezone
+        from pos_sync_worker import failed_long_enough
+        now = datetime.now(timezone.utc)
+        self.assertFalse(failed_long_enough({"finished_at": (now - timedelta(minutes=2)).isoformat()}, 600))
+        self.assertTrue(failed_long_enough({"finished_at": (now - timedelta(days=12)).isoformat()}, 600))
+        self.assertTrue(failed_long_enough({}, 600))
