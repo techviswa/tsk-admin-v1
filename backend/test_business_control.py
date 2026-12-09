@@ -226,6 +226,20 @@ class NotProvidedTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(run.await_args.args[3], "not_provided")
 
 
+class AdvertisedExportTests(unittest.IsolatedAsyncioTestCase):
+    async def check(self, capabilities, endpoint):
+        server._POS_EXPORTS_CACHE.clear()
+        with patch.object(server, "pos_headers_for_admin_business", new_callable=AsyncMock, return_value={}),              patch.object(server, "pos_core_session_request", new_callable=AsyncMock, return_value={"data": capabilities}):
+            return await server.pos_exports_resource("x", {"endpoint": f"sync/export/{endpoint}"}, "b1")
+
+    async def test_only_advertised_exports_are_requested(self):
+        self.assertTrue(await self.check({"exports": ["hardware", "cashier-shifts"]}, "hardware"))
+        self.assertFalse(await self.check({"exports": ["hardware"]}, "notifications"))
+
+    async def test_a_pos_without_the_list_is_asked_as_before(self):
+        self.assertTrue(await self.check({"product_commands": 1}, "notifications"))
+
+
 class QrStudioMappingTests(unittest.TestCase):
     def test_qr_studio_follows_qr_features_and_the_qr_module_switch(self):
         ents = {"plan": {"slug": "pro"}, "features": {"qr.dynamic": True}, "limits": {}, "module_overrides": {}}

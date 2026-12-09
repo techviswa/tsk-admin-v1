@@ -6341,6 +6341,30 @@ async def proxy_pos_bridge_resource(resource: str, request: Request, business_id
         payload = None
     return {"resource": resource, "rows": rows, "raw": payload}
 
+_POS_EXPORTS_CACHE: dict = {}
+
+
+async def pos_exports_resource(resource: str, config: dict, business_id: Optional[str]) -> bool:
+    """Contract section 5: when the POS advertises its exports, AdminCore requests only those. A POS that does not
+    advertise them (older versions), or a capability check that fails, keeps the previous behaviour."""
+    endpoint = str(config.get("endpoint") or "")
+    if not business_id or not endpoint.startswith("sync/export/"):
+        return True
+    cached = _POS_EXPORTS_CACHE.get(business_id)
+    if not cached or time.monotonic() - cached[0] > 120:
+        try:
+            headers = await pos_headers_for_admin_business(business_id)
+            result = await pos_core_session_request("GET", "admincore/capabilities", extra_headers=headers, use_login=False)
+            capabilities = result.get("data", result) if isinstance(result, dict) else {}
+            exports = capabilities.get("exports")
+            cached = (time.monotonic(), set(exports) if isinstance(exports, list) else None)
+        except HTTPException:
+            return True
+        _POS_EXPORTS_CACHE[business_id] = cached
+    exports = cached[1]
+    return exports is None or endpoint.removeprefix("sync/export/") in exports
+
+
 def pos_resource_not_provided(exc: HTTPException) -> bool:
     """True when the POS answered that it does not export this resource (400 UNSUPPORTED_SYNC_RESOURCE)."""
     return exc.status_code == 400 and "UNSUPPORTED_SYNC_RESOURCE" in json.dumps(exc.detail, default=str)
@@ -6380,6 +6404,8 @@ async def perform_manual_pos_import(resource: str, request: Request, business_id
     local_business_id = business_id
     params = {}
     await cleanup_mismatched_pos_imports(resource, local_business_id)
+    if not await pos_exports_resource(resource, config, local_business_id):
+        return await record_pos_resource_not_provided(resource, config, local_business_id, user, now_ts)
     try:
         payload = await pos_bridge_request(resource, params, business_id=local_business_id)
     except HTTPException as exc:
@@ -6461,6 +6487,8 @@ async def import_pos_snapshot(resource: str, business_id: Optional[str], user: d
     now_ts = datetime.now(timezone.utc).isoformat()
     local_business_id = business_id
     await cleanup_mismatched_pos_imports(resource, local_business_id)
+    if not await pos_exports_resource(resource, config, local_business_id):
+        return await record_pos_resource_not_provided(resource, config, local_business_id, user, now_ts)
     try:
         payload = await pos_bridge_request(resource, {}, business_id=local_business_id)
     except HTTPException as exc:
