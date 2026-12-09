@@ -179,6 +179,20 @@ class FeatureSwitchTests(Base):
         self.assertEqual(result["changed"], [{"feature_key": "kot"}])
         server.create_audit_log.assert_awaited_once()
 
+    async def test_a_stale_version_is_reported_as_a_conflict_not_a_pos_failure(self):
+        self.common()
+        async def fake(method, endpoint, json=None, params=None, **kwargs):
+            if endpoint == "admincore/capabilities":
+                return {"data": {"feature_control": 1}}
+            raise server.HTTPException(502, {"code": "POS_CORE_REQUEST_FAILED", "status_code": 409,
+                                              "response": {"code": "FEATURE_STATE_CHANGED"}})
+        self.patches(fake)
+        with self.assertRaises(server.HTTPException) as raised:
+            await server.change_business_pos_features("b1", server.PosFeatureChange(business={"kot": False}, reason="Kitchen refit", expected_version="old"), REQUEST)
+        self.assertEqual(raised.exception.status_code, 409)
+        self.assertEqual(raised.exception.detail["code"], "FEATURE_STATE_CHANGED")
+        self.assertIn("Reload", raised.exception.detail["message"])
+
     async def test_change_needs_a_reason_and_write_permission(self):
         self.common()
         self.patches(self.pos({"feature_control": 1}))
@@ -233,6 +247,18 @@ class EntitlementRetryTests(unittest.TestCase):
         self.assertFalse(server.entitlement_retry_due(recent, now))
         self.assertTrue(server.entitlement_retry_due(old, now))
         self.assertTrue(server.entitlement_retry_due({"status": "failed"}, now))
+
+
+
+class PlanParityTests(unittest.TestCase):
+    def test_business_plan_grants_every_pos_enterprise_feature(self):
+        """The POS Enterprise plan has all nine switchable features; the AdminCore plan that maps to it must grant them."""
+        features = {code: True for code in server.PLATFORM_CORE_FEATURES + server.BUSINESS_FEATURES}
+        payload = server.pos_entitlement_payload({"plan": {"slug": "business"}, "features": features, "limits": {}, "module_overrides": {}})
+        for key in ("table-management", "kot", "qr-studio", "inventory", "barcode", "batch-tracking",
+                    "outlet-inventory-allocation", "outlet-purchase-orders", "delivery-route-plan"):
+            self.assertIn(key, payload["enabled_features"])
+        self.assertIn("products.barcode", server.FEATURE_TO_MODULE)
 
 
 if __name__ == "__main__":

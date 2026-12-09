@@ -1049,6 +1049,7 @@ FEATURE_TO_MODULE = {
     "payments.refund_reports": "payments",
     "billing.basic": "billing",
     "products.basic": "products",
+    "products.barcode": "products",
     "reports.basic": "analytics",
     "reports.standard": "analytics",
     "reports.advanced": "analytics",
@@ -4043,6 +4044,25 @@ async def pos_feature_control_target(business: dict) -> tuple[dict, str]:
     return headers, f"admincore/tenants/{business['pos_external_id']}/features"
 
 
+POS_FEATURE_REFUSALS = {
+    409: "These switches were changed in the POS after this page loaded. Reload and try again.",
+    403: "The POS refused: this feature is not in the business's plan. Use \"Force on\" to grant it first.",
+    404: "The POS does not know that outlet any more. Reload the page.",
+    400: "The POS refused the change as invalid.",
+}
+
+
+def pos_feature_refusal(exc: HTTPException) -> HTTPException:
+    """Keep the POS's own answer (stale version, not in plan, unknown outlet) instead of reporting a POS failure."""
+    detail = exc.detail if isinstance(exc.detail, dict) else {}
+    status = detail.get("status_code")
+    if status not in POS_FEATURE_REFUSALS:
+        return exc
+    response = detail.get("response")
+    code = response.get("code") or (response.get("error") or {}).get("code") if isinstance(response, dict) else None
+    return HTTPException(status_code=status, detail={"code": code or "POS_REFUSED", "message": POS_FEATURE_REFUSALS[status]})
+
+
 @business_router.get("/{business_id}/pos-features")
 async def read_business_pos_features(business_id: str, request: Request):
     """The POS's business and per-outlet feature switches. Reports, never raises, when the POS cannot provide them."""
@@ -4080,7 +4100,10 @@ async def change_business_pos_features(business_id: str, body: PosFeatureChange,
     }
     if body.expected_version:
         payload["expected_version"] = body.expected_version
-    result = await pos_core_session_request("PUT", path, json=payload, extra_headers=headers, use_login=False)
+    try:
+        result = await pos_core_session_request("PUT", path, json=payload, extra_headers=headers, use_login=False)
+    except HTTPException as exc:
+        raise pos_feature_refusal(exc) from exc
     data = result.get("data", result) if isinstance(result, dict) else {}
     await create_audit_log(business_id, user["id"], user["email"], "pos_features_changed", "business", business_id,
                            {"reason": reason, "request_id": payload["request_id"], "changed": data.get("changed", [])})
@@ -6200,7 +6223,8 @@ async def persist_bridge_pos_record(config: dict, row: dict, business_id: Option
     return doc["id"]
 
 async def reconcile_complete_pos_snapshot(resource, config, payload, synced, errors, business_id, now_ts):
-    supported = set(OPERATIONS) | {"products", "outlets", "orders", "bills", "customers", "staff-shifts", "inventory", "kitchen-tickets", "qr-ordering", "central-kitchen"}
+    supported = set(OPERATIONS) | {"products", "outlets", "orders", "bills", "customers", "staff-shifts", "inventory", "kitchen-tickets", "qr-ordering", "central-kitchen",
+                                 "hardware-printers"}  # real printer agents since POS export_contract 2
     if resource not in supported or errors or not business_id:
         return
     pagination = payload.get("meta", {}).get("pagination") if isinstance(payload, dict) else None
@@ -6919,7 +6943,7 @@ async def sync_system_modules():
 FREE_FEATURES = ["pos.basic", "payments.basic", "billing.basic", "products.basic", "reports.basic", "taxes.basic", "discounts.manual", "hardware.receipt_printer", "import_export.basic"]
 STARTER_FEATURES = FREE_FEATURES + ["inventory.basic", "crm.basic", "tables.basic", "qr.basic", "kot.basic", "taxes.expanded", "discounts.coupons", "reports.standard", "hardware.kot_printer", "notifications.basic", "expenses.basic"]
 PRO_FEATURES = STARTER_FEATURES + ["inventory.advanced", "inventory.batch_tracking", "inventory.recipe_consumption", "crm.advanced", "crm.segmentation", "kot.advanced", "kot.printer_routing", "staff.attendance", "suppliers.basic", "suppliers.advanced", "expenses.advanced", "notifications.advanced", "import_export.advanced", "loyalty.basic", "loyalty.advanced", "reservations.basic", "reservations.advanced", "reports.advanced", "reports.scheduled", "qr.dynamic", "qr.ordering", "qr.analytics", "qr.custom_branding", "discounts.advanced", "hardware.printer_routing", "payroll.basic", "delivery.basic", "payments.refund_reports"]
-BUSINESS_FEATURES = PRO_FEATURES + ["franchise.enabled", "central_kitchen.enabled", "payroll.advanced", "delivery.advanced", "integrations.api", "integrations.webhooks", "audit.basic", "audit.advanced", "audit.export", "inventory.multi_outlet", "inventory.stock_transfer", "reports.multi_outlet", "qr.bulk_generation", "loyalty.cross_outlet", "crm.unified_cross_outlet", "kot.central_kitchen", "kot.multi_station"]
+BUSINESS_FEATURES = PRO_FEATURES + ["products.barcode", "franchise.enabled", "central_kitchen.enabled", "payroll.advanced", "delivery.advanced", "integrations.api", "integrations.webhooks", "audit.basic", "audit.advanced", "audit.export", "inventory.multi_outlet", "inventory.stock_transfer", "reports.multi_outlet", "qr.bulk_generation", "loyalty.cross_outlet", "crm.unified_cross_outlet", "kot.central_kitchen", "kot.multi_station"]
 PLATFORM_CORE_FEATURES = ["businesses.enabled", "users_roles.enabled", "modules.enabled", "plans.enabled", "subscriptions.enabled", "feature_flags.enabled"]
 
 def modules_for_features(features: list[str]) -> list[str]:
