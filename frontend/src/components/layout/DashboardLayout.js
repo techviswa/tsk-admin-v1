@@ -9,9 +9,11 @@ import { Badge } from '@/components/ui/badge';
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger, DropdownMenuSeparator } from '@/components/ui/dropdown-menu';
 import { Sheet, SheetContent, SheetTrigger } from '@/components/ui/sheet';
 import { ScrollArea } from '@/components/ui/scroll-area';
-import { ChevronDown, ChevronRight, LogOut, Menu, Store, Search, Shield } from 'lucide-react';
+import { ChevronDown, ChevronRight, LogOut, Menu, Search, Shield } from 'lucide-react';
 import { CommandDialog, CommandEmpty, CommandGroup, CommandInput, CommandItem, CommandList } from '@/components/ui/command';
-import { NAV_GROUPS, groupForPath, matchesSearch } from '@/lib/navigation';
+import { NAV_GROUPS, ALL_NAV_ITEMS, groupForPath, matchesSearch } from '@/lib/navigation';
+import Brand from '@/components/Brand';
+import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { enabledModuleSet, isModuleEnabled as hasModule } from '@/lib/moduleAccess';
 
 const OPEN_GROUPS_KEY = 'admincore.navGroups';
@@ -125,6 +127,30 @@ export default function DashboardLayout() {
     return () => window.removeEventListener('keydown', onKey);
   }, []);
 
+  useEffect(() => {
+    const item = [...ALL_NAV_ITEMS].sort((a, b) => b.path.length - a.path.length)
+      .find(entry => location.pathname === entry.path || (entry.path !== '/' && location.pathname.startsWith(`${entry.path}/`)));
+    const page = item?.label === 'Overview' ? (selectedBusiness?.name || 'Overview') : item?.label;
+    document.title = page ? `${page} · Taskoora Admin` : 'Taskoora Admin';
+  }, [location.pathname, selectedBusiness]);
+
+  const [shortcutsOpen, setShortcutsOpen] = useState(false);
+  useEffect(() => {
+    let pendingG = 0;
+    const targets = { h: '/', b: '/businesses', n: '/new-business', s: '/subscriptions', p: '/change-plan', f: '/business-control', c: '/pos-checkup', a: '/audit-logs' };
+    const onKey = (event) => {
+      const typing = event.target.closest?.('input, textarea, select, [contenteditable="true"], [role="dialog"]');
+      if (typing || event.ctrlKey || event.metaKey || event.altKey) return;
+      if (event.key === '?') { event.preventDefault(); setShortcutsOpen(true); return; }
+      if (event.key === '/') { event.preventDefault(); setPaletteOpen(true); return; }
+      if (event.key === 'g') { pendingG = Date.now(); return; }
+      if (pendingG && Date.now() - pendingG < 1200 && targets[event.key]) { event.preventDefault(); navigate(targets[event.key]); }
+      pendingG = 0;
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [navigate]);
+
   const goTo = (path) => { setPaletteOpen(false); setMobileOpen(false); setFilter(''); navigate(path); };
   const isActive = (path) => location.pathname === path || (path !== '/' && location.pathname.startsWith(`${path}/`));
   const filtering = filter.trim().length > 0;
@@ -217,6 +243,19 @@ export default function DashboardLayout() {
           </CommandList>
         </CommandDialog>
 
+        <Dialog open={shortcutsOpen} onOpenChange={setShortcutsOpen}>
+          <DialogContent className="max-w-md" data-testid="shortcuts-dialog">
+            <DialogHeader><DialogTitle>Keyboard shortcuts</DialogTitle></DialogHeader>
+            <dl className="grid grid-cols-[auto_1fr] gap-x-4 gap-y-2 text-sm">
+              {[['Ctrl K  or  /', 'Search pages'], ['?', 'Show this list'], ['g  h', 'Home'], ['g  b', 'Businesses'], ['g  n', 'Add a restaurant'],
+                ['g  s', 'Subscriptions'], ['g  p', 'Change a plan'], ['g  f', 'Features & limits'], ['g  c', 'POS check-up'], ['g  a', 'Activity log']].map(([keys, label]) => (
+                <div key={keys} className="contents"><dt><kbd className="rounded border border-zinc-200 bg-zinc-50 px-1.5 py-0.5 font-mono text-xs">{keys}</kbd></dt><dd className="text-zinc-700">{label}</dd></div>
+              ))}
+            </dl>
+            <p className="text-xs text-zinc-500">Press g, then the letter.</p>
+          </DialogContent>
+        </Dialog>
+
         {/* Top Navigation */}
         <header className="h-14 fixed top-0 w-full bg-white/90 backdrop-blur-lg border-b border-zinc-200 z-50 flex items-center px-4 md:px-6" data-testid="top-nav">
           <Sheet open={mobileOpen} onOpenChange={setMobileOpen}>
@@ -226,18 +265,16 @@ export default function DashboardLayout() {
               </Button>
             </SheetTrigger>
             <SheetContent side="left" className="w-64 p-0 bg-[#FAFAFA]">
-              <div className="h-14 flex items-center gap-2 px-5 border-b border-zinc-200">
-                <Store className="h-5 w-5 text-blue-600" />
-                <span className="font-heading font-semibold text-zinc-900">AdminCore</span>
+              <div className="h-14 flex items-center px-5 border-b border-zinc-200">
+                <Brand />
               </div>
               {navContent}
             </SheetContent>
           </Sheet>
 
-          <div className="flex shrink-0 items-center gap-2 mr-2 md:mr-4">
-            <Store className="h-5 w-5 text-blue-600" />
-            <span className="font-heading font-semibold text-zinc-900 hidden sm:inline" data-testid="platform-logo">AdminCore</span>
-          </div>
+          <Link to="/" className="flex shrink-0 items-center mr-2 md:mr-4 md:w-56" data-testid="platform-logo" aria-label="Taskoora Admin home">
+            <Brand className="hidden sm:flex" /><span className="sm:hidden"><Brand subtitle="" /></span>
+          </Link>
 
           {businesses.length > 0 && (
             <DropdownMenu>
@@ -284,6 +321,7 @@ export default function DashboardLayout() {
           )}
 
           <div className="flex-1" />
+          <Button variant="ghost" size="icon" onClick={() => setPaletteOpen(true)} className="md:hidden h-8 w-8 mr-1" aria-label="Search pages"><Search className="h-4 w-4" /></Button>
           <Button variant="outline" onClick={() => setPaletteOpen(true)} className="hidden md:flex h-8 mr-2 gap-2 text-sm text-zinc-500 border-zinc-200 w-56 justify-start" data-testid="open-search">
             <Search className="h-3.5 w-3.5" />Search pages…<kbd className="ml-auto text-[10px] border border-zinc-200 rounded px-1">Ctrl K</kbd>
           </Button>
@@ -321,7 +359,7 @@ export default function DashboardLayout() {
         <aside className="fixed left-0 top-14 w-64 h-[calc(100vh-3.5rem)] bg-[#FAFAFA] border-r border-zinc-200 hidden md:flex flex-col" data-testid="sidebar">
           {navContent}
           <div className="p-4 border-t border-zinc-200">
-            <div className="text-[10px] text-zinc-400 font-medium">Taskoora AdminCore</div>
+            <button type="button" onClick={() => setShortcutsOpen(true)} className="text-[11px] text-zinc-400 hover:text-zinc-600">Keyboard shortcuts <kbd className="ml-1 rounded border border-zinc-200 px-1">?</kbd></button>
           </div>
         </aside>
 
@@ -329,7 +367,7 @@ export default function DashboardLayout() {
         <main className="pt-14 md:pl-64 min-h-screen">
           <div className="max-w-7xl mx-auto p-4 md:p-8 space-y-8">
             <DevelopmentEnvironment />
-            {selectedBusiness?.pos_connection_state === 'setup_required' && <div role="alert" className="rounded border border-amber-200 bg-amber-50 p-3 text-sm text-amber-900">This business's POS connection needs review. Stored records are preserved; automatic POS refresh is paused until setup is complete. <Link to="/businesses" className="underline font-medium">Review business connection</Link></div>}
+            {selectedBusiness?.pos_connection_state === 'setup_required' && <div role="alert" className="rounded border border-amber-200 bg-amber-50 p-3 text-sm text-amber-900">This business's link to the POS needs attention. Everything already copied is safe, but automatic updates are paused. <Link to="/pos-checkup" className="underline font-medium">Run the POS check-up</Link></div>}
             <Suspense fallback={<div className="min-h-[50vh] flex items-center justify-center" role="status" aria-label="Loading page"><div className="w-8 h-8 border-2 border-blue-600 border-t-transparent rounded-full animate-spin" /></div>}><Outlet key={selectedBusiness?.id || 'platform'} /></Suspense>
           </div>
         </main>

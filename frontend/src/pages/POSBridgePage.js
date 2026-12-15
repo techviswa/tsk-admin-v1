@@ -5,7 +5,7 @@ import { toast } from 'sonner';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
-import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
+import { Table, TableSkeletonRows, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { ScrollArea } from '@/components/ui/scroll-area';
 import { AlertCircle, CheckCircle2, Clock3, DatabaseZap, Eye, Plug, RefreshCw, RotateCw, XCircle } from 'lucide-react';
@@ -283,7 +283,7 @@ export default function POSBridgePage() {
             </TableHeader>
             <TableBody>
               {loading ? (
-                <TableRow><TableCell colSpan={8} className="text-center py-12 text-zinc-400">Loading…</TableCell></TableRow>
+                <TableSkeletonRows columns={8} />
               ) : resources.length === 0 ? (
                 <TableRow><TableCell colSpan={8} className="text-center py-12 text-zinc-500">{selectedBusiness ? 'No POS areas are available for this business.' : 'Choose a business at the top to see what is copied from its POS.'}</TableCell></TableRow>
               ) : sortedResources.map(resource => (

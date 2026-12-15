@@ -7,7 +7,7 @@ import { entityLabel } from '@/lib/posOperations';
 import api, { formatApiError } from '@/lib/api';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
-import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
+import { Table, TableSkeletonRows, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { Activity, ChevronLeft, ChevronRight } from 'lucide-react';
 
@@ -97,7 +97,7 @@ export default function AuditLogsPage() {
           </TableHeader>
           <TableBody>
             {loading ? (
-              <TableRow><TableCell colSpan={5} className="text-center py-12 text-zinc-400">Loading…</TableCell></TableRow>
+              <TableSkeletonRows columns={5} />
             ) : error ? null : logs.length === 0 ? (
               <TableRow><TableCell colSpan={5} className="text-center py-12 text-zinc-400">Nothing recorded yet</TableCell></TableRow>
             ) : logs.map(log => (

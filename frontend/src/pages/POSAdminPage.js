@@ -14,7 +14,7 @@ import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { Sheet, SheetContent, SheetHeader, SheetTitle } from '@/components/ui/sheet';
-import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
+import { Table, TableSkeletonRows, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
 import { Textarea } from '@/components/ui/textarea';
 import {
   BarChart3, Bell, Boxes, CalendarClock, CalendarDays, ChefHat, FileLock2, HandCoins, Plug,
@@ -819,7 +819,7 @@ export default function POSAdminPage() {
           </TableHeader>
           <TableBody>
             {loading ? (
-              <TableRow><TableCell colSpan={8} className="text-center py-12 text-zinc-400">Loading...</TableCell></TableRow>
+              <TableSkeletonRows columns={8} />
             ) : data.records.length === 0 ? (
               <TableRow><TableCell colSpan={8} className="text-center py-12 text-zinc-500">{refreshPending ? 'POS refresh is in progress. No saved records match this view yet.' : 'No records match this view.'}</TableCell></TableRow>
             ) : data.records.map(record => (
