@@ -9,7 +9,7 @@ import { Badge } from '@/components/ui/badge';
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger, DropdownMenuSeparator } from '@/components/ui/dropdown-menu';
 import { Sheet, SheetContent, SheetTrigger } from '@/components/ui/sheet';
 import { ScrollArea } from '@/components/ui/scroll-area';
-import { ChevronDown, ChevronRight, LogOut, Menu, Store, Search } from 'lucide-react';
+import { ChevronDown, ChevronRight, LogOut, Menu, Store, Search, Shield } from 'lucide-react';
 import { CommandDialog, CommandEmpty, CommandGroup, CommandInput, CommandItem, CommandList } from '@/components/ui/command';
 import { NAV_GROUPS, groupForPath, matchesSearch } from '@/lib/navigation';
 import { enabledModuleSet, isModuleEnabled as hasModule } from '@/lib/moduleAccess';
@@ -305,6 +305,10 @@ export default function DashboardLayout() {
                 <Badge className="mt-1.5 text-[10px] bg-blue-50 text-blue-700 border-blue-100 hover:bg-blue-50">{PLATFORM_ROLE_LABELS[user?.role] || user?.role?.replace(/_/g, ' ')}</Badge>
               </div>
               <DropdownMenuSeparator />
+              <DropdownMenuItem onClick={() => navigate('/security')} data-testid="security-link">
+                <Shield className="h-4 w-4 mr-2" />
+                Password & sign-in security
+              </DropdownMenuItem>
               <DropdownMenuItem onClick={handleLogout} data-testid="logout-btn" className="text-red-600 focus:text-red-600">
                 <LogOut className="h-4 w-4 mr-2" />
                 Sign Out

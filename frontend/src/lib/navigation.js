@@ -3,7 +3,7 @@ import {
   ShoppingBag, Banknote, Tags, Percent, Wallet, Boxes, Layers, Truck, HandCoins, ChefHat, Table2,
   CalendarDays, QrCode, BellRing, MessageSquare, UserRound, CalendarClock, Repeat, IndianRupee, FileText,
   BadgeIndianRupee, Gift, Megaphone, Star, FileSpreadsheet, CalendarRange, Printer, DatabaseBackup, Plug,
-  HeartPulse, Activity, ShieldCheck, Blocks, Flag, Settings, Shield, LayoutGrid, Sparkles,
+  HeartPulse, Activity, ShieldCheck, Blocks, Flag, Settings, Shield, LayoutGrid, Sparkles, PlusCircle, ArrowUpDown, Stethoscope,
 } from 'lucide-react';
 import { ROUTE_MODULES } from './moduleAccess';
 import { POS_OPERATIONS } from './posOperations';
@@ -24,8 +24,10 @@ export const NAV_GROUPS = [
   {
     id: 'customers', label: 'Taskoora customers', staffOnly: true, items: [
       { path: '/businesses', label: 'Businesses', icon: Building2, keywords: 'restaurants accounts tenants' },
+      { path: '/new-business', label: 'Add a restaurant', icon: PlusCircle, permission: 'businesses.write', keywords: 'new create onboard signup wizard' },
       { path: '/clients', label: 'Owner contacts', icon: Users, keywords: 'owners clients people' },
       { path: '/plans', label: 'Plans & pricing', icon: CreditCard, keywords: 'price tier starter pro business' },
+      { path: '/change-plan', label: 'Change a plan', icon: ArrowUpDown, permission: 'subscriptions.write', keywords: 'upgrade downgrade switch plan' },
       { path: '/subscriptions', label: 'Subscriptions', icon: Receipt, moduleSlug: ROUTE_MODULES['/subscriptions'], keywords: 'billing trial renew payment' },
       { path: '/business-control', label: 'Features & limits', icon: SlidersHorizontal, permission: 'subscriptions.read', keywords: 'business control override addon switch feature' },
     ],
@@ -105,6 +107,7 @@ export const NAV_GROUPS = [
       pos('hardware-printers', 'Printers', Printer, 'hardware_printers', 'hardware device'),
       pos('printer-jobs', 'Print jobs', Printer),
       pos('backup-status', 'Backups', DatabaseBackup),
+      { path: '/pos-checkup', label: 'POS check-up', icon: Stethoscope, keywords: 'problem fix not syncing diagnose doctor broken' },
       { path: '/pos-bridge', label: 'POS connection', icon: Plug, moduleSlug: ROUTE_MODULES['/pos-bridge'], keywords: 'bridge sync refresh' },
       { path: '/system-health', label: 'System health', icon: HeartPulse, permission: 'audit.read', keywords: 'queues jobs status' },
       { path: '/integrations', label: 'Integrations', icon: Plug, moduleSlug: ROUTE_MODULES['/integrations'] },
@@ -113,7 +116,6 @@ export const NAV_GROUPS = [
       { path: '/modules', label: 'Modules', icon: Blocks },
       { path: '/feature-flags', label: 'Feature flags', icon: Flag, moduleSlug: ROUTE_MODULES['/feature-flags'] },
       { path: '/settings', label: 'Settings', icon: Settings, moduleSlug: ROUTE_MODULES['/settings'] },
-      { path: '/security', label: 'My security', icon: Shield, keywords: 'password two factor mfa' },
     ],
   },
 ];

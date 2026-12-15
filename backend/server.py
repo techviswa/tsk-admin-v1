@@ -4080,6 +4080,49 @@ async def update_business_addon(addon_grant_id: str, data: AddonStatusUpdate, re
     return {**grant, "status": data.status, "updated_at": now_ts}
 
 
+async def plan_pos_payload(plan: dict) -> dict:
+    """What a plan alone gives in the POS (no add-ons or overrides): the same translation the POS receives."""
+    rows = await db.plan_entitlements.find({"plan_id": plan["id"], "enabled": True}, {"_id": 0, "feature_code": 1}).to_list(500)
+    features = {row["feature_code"]: True for row in rows} or {k: True for k, v in (plan.get("features") or {}).items() if v}
+    limit_rows = await db.plan_limits.find({"plan_id": plan["id"]}, {"_id": 0}).to_list(200)
+    limits = {row["limit_code"]: row.get("value") for row in limit_rows}
+    return pos_entitlement_payload({"plan": plan, "features": features, "limits": limits, "module_overrides": {}})
+
+
+@subscription_router.get("/business/{business_id}/plan-preview")
+async def preview_plan_change(business_id: str, request: Request, plan_id: str = Query(...)):
+    """Before changing a plan: which POS features the business gains or loses and how its limits change.
+    Overrides and add-ons are kept by a plan change, so they are listed rather than recalculated."""
+    user = await get_current_user(request)
+    require_platform_permission(user, "subscriptions.read")
+    business = await validate_business_access(user, business_id)
+    target = await db.plans.find_one({"id": plan_id}, {"_id": 0})
+    if not target:
+        raise HTTPException(status_code=404, detail="Plan not found")
+    sub = await db.subscriptions.find_one({"business_id": business_id}, {"_id": 0})
+    current_plan = await db.plans.find_one({"id": sub["plan_id"]}, {"_id": 0}) if sub else None
+    after = await plan_pos_payload(target)
+    before = await plan_pos_payload(current_plan) if current_plan else {"plan": None, "enabled_features": [], "limits": {}}
+    limit_keys = sorted(set(before["limits"]) | set(after["limits"]))
+    linked = bool(business.get("pos_external_id") and business.get("pos_tenant_id"))
+    return {
+        "current_plan": {"id": current_plan["id"], "name": current_plan.get("name"), "slug": current_plan.get("slug")} if current_plan else None,
+        "target_plan": {"id": target["id"], "name": target.get("name"), "slug": target.get("slug"), "pricing": target.get("pricing") or {},
+                        "trial_days": target.get("trial_days") or 0},
+        "subscription": {"id": sub["id"], "status": sub.get("status"), "billing_cycle": sub.get("billing_cycle")} if sub else None,
+        "pos_plan_before": before["plan"], "pos_plan_after": after["plan"],
+        "gained": sorted(set(after["enabled_features"]) - set(before["enabled_features"])),
+        "lost": sorted(set(before["enabled_features"]) - set(after["enabled_features"])),
+        "kept": sorted(set(after["enabled_features"]) & set(before["enabled_features"])),
+        "limits": [{"key": key, "before": before["limits"].get(key, "unset"), "after": after["limits"].get(key, "unset")} for key in limit_keys],
+        "overrides_kept": await db.business_entitlement_overrides.count_documents({"business_id": business_id})
+                          + await db.business_limit_overrides.count_documents({"business_id": business_id}),
+        "addons_kept": await db.business_addons.count_documents({"business_id": business_id, "status": "active"}),
+        "pos_linked": linked,
+        "available_in_pos": bool(POS_PLAN_MAPPING.get(str(target.get("slug") or "").lower())),
+    }
+
+
 @subscription_router.get("/lifecycle/config")
 async def subscription_lifecycle_config(request: Request):
     user = await get_current_user(request)

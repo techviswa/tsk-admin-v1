@@ -176,10 +176,10 @@ function SalesTrend({ businessId }) {
 }
 
 const QUICK_ACTIONS = [
-  { label: 'Add a business', icon: Plus, to: '/businesses' },
-  { label: 'Change plan or features', icon: SlidersHorizontal, to: '/business-control' },
-  { label: 'Subscriptions & trials', icon: CreditCard, to: '/subscriptions' },
-  { label: 'Check POS connection', icon: Plug, to: '/pos-bridge' },
+  { label: 'Add a restaurant', icon: Plus, to: '/new-business' },
+  { label: 'Change a plan', icon: CreditCard, to: '/change-plan' },
+  { label: 'Features & limits', icon: SlidersHorizontal, to: '/business-control' },
+  { label: 'POS check-up', icon: Plug, to: '/pos-checkup' },
 ];
 
 export default function DashboardPage() {

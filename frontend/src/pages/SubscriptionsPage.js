@@ -11,6 +11,7 @@ import { Input } from '@/components/ui/input';
 import { Card, CardContent } from '@/components/ui/card';
 import { Progress } from '@/components/ui/progress';
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
+import { useNavigate } from 'react-router-dom';
 import { useBusiness } from '@/components/layout/DashboardLayout';
 import { subscriptionStatusLabel } from '@/lib/wording';
 import { useAuth } from '@/contexts/AuthContext';
@@ -50,6 +51,7 @@ function UsageBar({ label, used, max, icon: Icon }) {
 }
 
 export default function SubscriptionsPage() {
+  const navigate = useNavigate();
   const { businesses } = useBusiness();
   const [subscriptions, setSubscriptions] = useState([]);
   const [plans, setPlans] = useState([]);
@@ -296,7 +298,8 @@ export default function SubscriptionsPage() {
                     <DropdownMenuTrigger asChild><Button variant="ghost" size="icon" className="h-7 w-7"><MoreHorizontal className="h-4 w-4" /></Button></DropdownMenuTrigger>
                     <DropdownMenuContent align="end" className="w-44">
                       <DropdownMenuItem onClick={() => viewEntitlements(sub.business_id)} data-testid={`view-usage-${sub.business_slug}`}><Blocks className="h-3.5 w-3.5 mr-2" />View Usage</DropdownMenuItem>
-                      <DropdownMenuItem onClick={() => openEdit(sub)}><ArrowUpDown className="h-3.5 w-3.5 mr-2" />Change Plan</DropdownMenuItem>
+                      <DropdownMenuItem onClick={() => navigate(`/change-plan?business=${sub.business_id}`)}><ArrowUpDown className="h-3.5 w-3.5 mr-2" />Change plan…</DropdownMenuItem>
+                      <DropdownMenuItem onClick={() => openEdit(sub)}><ArrowUpDown className="h-3.5 w-3.5 mr-2" />Edit status & billing</DropdownMenuItem>
                       <DropdownMenuItem onClick={() => createPaymentLink(sub)}><Link2 className="h-3.5 w-3.5 mr-2" />Razorpay payment link</DropdownMenuItem>
                       <DropdownMenuItem onClick={() => viewPayments(sub)}><IndianRupee className="h-3.5 w-3.5 mr-2" />Payments</DropdownMenuItem>
                       {sub.status !== 'active' && <DropdownMenuItem onClick={() => changeStatus(sub, 'active')}><PlayCircle className="h-3.5 w-3.5 mr-2" />Activate</DropdownMenuItem>}
