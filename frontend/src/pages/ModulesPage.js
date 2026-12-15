@@ -154,8 +154,8 @@ export default function ModulesPage() {
     return (
       <div className="text-center py-20" data-testid="modules-page">
         <Building2 className="h-12 w-12 mx-auto text-zinc-300 mb-4" />
-        <h2 className="text-lg font-medium text-zinc-900 font-heading">Select a Business</h2>
-        <p className="text-sm text-zinc-500 mt-1">Choose a business to manage modules</p>
+        <h2 className="text-lg font-medium text-zinc-900 font-heading">Choose a business</h2>
+        <p className="text-sm text-zinc-500 mt-1">Pick one with the business switcher at the top of the page</p>
       </div>
     );
   }
@@ -164,7 +164,7 @@ export default function ModulesPage() {
     <div className="space-y-6" data-testid="modules-page">
       <div>
         <h1 className="text-2xl font-heading font-semibold text-zinc-950 tracking-tight">Modules</h1>
-        <p className="text-sm text-zinc-500 mt-0.5">Control SaaS and POS capabilities for {selectedBusiness.name}</p>
+        <p className="text-sm text-zinc-500 mt-0.5">Turn whole areas (kitchen, inventory, payroll…) on or off for {selectedBusiness.name}</p>
       </div>
 
       {loading ? (

@@ -51,7 +51,7 @@ test('a selected business shows its team without platform accounts', async () =>
     { id: 'admin', name: 'Platform account', role: 'platform_admin' },
   ] });
   await act(async () => root.render(<UsersPage />));
-  expect(element.textContent).toContain('Business team for Restaurant A');
+  expect(element.textContent).toContain('Who can sign in for Restaurant A');
   expect(element.textContent).toContain('Restaurant A chef');
   expect(element.textContent).not.toContain('Platform account');
   expect(element.textContent).toContain('Add User');

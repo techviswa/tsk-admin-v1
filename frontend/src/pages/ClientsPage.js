@@ -125,7 +125,7 @@ export default function ClientsPage() {
           <p className="text-sm text-zinc-500 mt-0.5">
             {selectedBusiness ? `Owner and organisation contacts linked to ${selectedBusiness.name}` : 'Owner and organisation contacts grouped across businesses'}
           </p>
-          <p className="mt-2 text-sm text-zinc-500">These are contact records, not login accounts. Manage access in Users &amp; Roles and store shoppers in Customers CRM.</p>
+          <p className="mt-2 text-sm text-zinc-500">These are contact records, not login accounts. Logins are managed in Users &amp; roles; restaurant guests are in Customers.</p>
         </div>
         <Button onClick={openCreate} className="bg-blue-600 hover:bg-blue-700 gap-2 self-start lg:self-auto" data-testid="add-client-btn">
           <Plus className="h-4 w-4" /> Add owner contact

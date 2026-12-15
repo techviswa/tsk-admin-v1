@@ -156,7 +156,7 @@ export default function BusinessesPage() {
       <div className="flex items-center justify-between">
         <div>
           <h1 className="text-2xl font-heading font-semibold text-zinc-950 tracking-tight">Businesses</h1>
-          <p className="text-sm text-zinc-500 mt-0.5">Manage your tenant businesses</p>
+          <p className="text-sm text-zinc-500 mt-0.5">Every restaurant or shop using Taskoora, and how it's connected to the POS</p>
         </div>
         <Button onClick={openCreate} className="bg-blue-600 hover:bg-blue-700 gap-2" data-testid="add-business-btn">
           <Plus className="h-4 w-4" /> Add Business
@@ -173,7 +173,7 @@ export default function BusinessesPage() {
               <TableHead className="text-[11px] font-semibold uppercase tracking-widest text-zinc-500">Status</TableHead>
               <TableHead className="text-[11px] font-semibold uppercase tracking-widest text-zinc-500">POS</TableHead>
               <TableHead className="text-[11px] font-semibold uppercase tracking-widest text-zinc-500">Created</TableHead>
-              <TableHead className="text-[11px] font-semibold uppercase tracking-widest text-zinc-500">Operations</TableHead>
+              <TableHead className="text-[11px] font-semibold uppercase tracking-widest text-zinc-500">Open</TableHead>
               <TableHead className="w-10" />
             </TableRow>
           </TableHeader>
@@ -288,7 +288,7 @@ export default function BusinessesPage() {
             {!editing && (
               <div className="space-y-4 border-t border-zinc-200 pt-4">
                 <div>
-                  <h3 className="text-sm font-semibold text-zinc-950">Business Owner Login</h3>
+                  <h3 className="text-sm font-semibold text-zinc-950">Owner's login</h3>
                   <p className="text-xs text-zinc-500 mt-1">This login is created in AdminCore and provisioned to the connected POS.</p>
                 </div>
                 <div className="space-y-2">

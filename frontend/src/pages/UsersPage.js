@@ -69,7 +69,7 @@ export default function UsersPage() {
       rows.forEach(user => {
         const previous = previousUpdateStatuses.current.get(user.id);
         if (previous && previous !== 'synced' && user.pos_update_status === 'synced') {
-          toast.success(`${user.name || 'User'}: profile update synchronized with POS`);
+          toast.success(`${user.name || 'User'}: changes saved in the POS too`);
         }
         previousUpdateStatuses.current.set(user.id, user.pos_update_status);
       });
@@ -184,7 +184,7 @@ export default function UsersPage() {
       <div className="space-y-6" data-testid="business-teams-page">
         <div>
           <h1 className="text-2xl font-heading font-semibold text-zinc-950 tracking-tight">Business teams</h1>
-          <p className="text-sm text-zinc-500 mt-0.5">Select a business to manage its users and roles.</p>
+          <p className="text-sm text-zinc-500 mt-0.5">Pick a business below, or use the switcher at the top, to manage who can sign in.</p>
         </div>
         <div className="bg-white border border-zinc-200 rounded-lg overflow-hidden shadow-sm">
           <Table>
@@ -211,9 +211,9 @@ export default function UsersPage() {
     <div className="space-y-6" data-testid="users-page">
       <div className="flex items-center justify-between">
         <div>
-          <h1 className="text-2xl font-heading font-semibold text-zinc-950 tracking-tight">Users & Roles</h1>
+          <h1 className="text-2xl font-heading font-semibold text-zinc-950 tracking-tight">Users & roles</h1>
           <p className="text-sm text-zinc-500 mt-0.5">
-            {`Business team for ${selectedBusiness.name}`}
+            {`Who can sign in for ${selectedBusiness.name}, and what each person can do`}
           </p>
         </div>
         <Button onClick={openCreate} disabled={!assignableRoles(actor).length} className="bg-blue-600 hover:bg-blue-700 gap-2" data-testid="add-user-btn">

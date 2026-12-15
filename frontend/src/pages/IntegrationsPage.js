@@ -41,8 +41,8 @@ export default function IntegrationsPage() {
     return (
       <div className="text-center py-20" data-testid="integrations-page">
         <Building2 className="h-12 w-12 mx-auto text-zinc-300 mb-4" />
-        <h2 className="text-lg font-medium text-zinc-900 font-heading">Select a Business</h2>
-        <p className="text-sm text-zinc-500 mt-1">Choose a business to manage integrations</p>
+        <h2 className="text-lg font-medium text-zinc-900 font-heading">Choose a business</h2>
+        <p className="text-sm text-zinc-500 mt-1">Pick one with the business switcher at the top of the page</p>
       </div>
     );
   }
@@ -88,7 +88,7 @@ export default function IntegrationsPage() {
       <div className="flex items-center justify-between">
         <div>
           <h1 className="text-2xl font-heading font-semibold text-zinc-950 tracking-tight">Integrations</h1>
-          <p className="text-sm text-zinc-500 mt-0.5">Connected services for {selectedBusiness.name}</p>
+          <p className="text-sm text-zinc-500 mt-0.5">Outside services connected to {selectedBusiness.name}</p>
         </div>
         <Button onClick={openCreate} className="bg-blue-600 hover:bg-blue-700 gap-2" data-testid="add-integration-btn">
           <Plus className="h-4 w-4" /> Add Integration
@@ -153,7 +153,7 @@ export default function IntegrationsPage() {
           <SheetHeader><SheetTitle className="font-heading">{editing ? 'Edit Integration' : 'Add Integration'}</SheetTitle></SheetHeader>
           <form onSubmit={handleSubmit} className="space-y-5 mt-6">
             {!editing && (
-              <div className="space-y-2"><Label>Slug</Label><Input value={form.slug} onChange={e => setForm({...form, slug: e.target.value.toLowerCase().replace(/\s+/g, '-')})} placeholder="e.g. stripe" required data-testid="integration-slug-input" /></div>
+              <div className="space-y-2"><Label>Short code</Label><Input value={form.slug} onChange={e => setForm({...form, slug: e.target.value.toLowerCase().replace(/\s+/g, '-')})} placeholder="e.g. stripe" required data-testid="integration-slug-input" /></div>
             )}
             <div className="space-y-2"><Label>Name</Label><Input value={form.name} onChange={e => setForm({...form, name: e.target.value})} placeholder="e.g. Stripe Payments" required data-testid="integration-name-input" /></div>
             <div className="space-y-2">

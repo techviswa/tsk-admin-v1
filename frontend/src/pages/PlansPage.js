@@ -132,8 +132,8 @@ export default function PlansPage() {
     <div className="space-y-6" data-testid="plans-page">
       <div className="flex items-center justify-between">
         <div>
-          <h1 className="text-2xl font-heading font-semibold text-zinc-950 tracking-tight">Plans</h1>
-          <p className="text-sm text-zinc-500 mt-0.5">Define subscription tiers with limits, modules, and features</p>
+          <h1 className="text-2xl font-heading font-semibold text-zinc-950 tracking-tight">Plans & pricing</h1>
+          <p className="text-sm text-zinc-500 mt-0.5">What each plan costs, what it includes, and which POS plan it runs as</p>
         </div>
         <Button onClick={openCreate} className="bg-blue-600 hover:bg-blue-700 gap-2" data-testid="add-plan-btn">
           <Plus className="h-4 w-4" /> Create Plan
@@ -241,12 +241,12 @@ export default function PlansPage() {
                 <p className="text-[11px] font-semibold uppercase tracking-widest text-zinc-400">Basic Info</p>
                 <div className="grid grid-cols-2 gap-3">
                   <div className="space-y-1.5"><Label className="text-xs">Name</Label><Input value={form.name} onChange={e => { setForm({...form, name: e.target.value, slug: editing ? form.slug : e.target.value.toLowerCase().replace(/\s+/g, '-')}); }} required data-testid="plan-name-input" /></div>
-                  <div className="space-y-1.5"><Label className="text-xs">Slug</Label><Input value={form.slug} onChange={e => setForm({...form, slug: e.target.value})} required disabled={!!editing} data-testid="plan-slug-input" /></div>
+                  <div className="space-y-1.5"><Label className="text-xs">Short code</Label><Input value={form.slug} onChange={e => setForm({...form, slug: e.target.value})} required disabled={!!editing} data-testid="plan-slug-input" /></div>
                 </div>
                 <div className="space-y-1.5"><Label className="text-xs">Description</Label><Input value={form.description} onChange={e => setForm({...form, description: e.target.value})} data-testid="plan-desc-input" /></div>
                 <div className="grid grid-cols-2 gap-3">
                   <div className="space-y-1.5"><Label className="text-xs">Trial Days</Label><Input type="number" min={0} value={form.trial_days} onChange={e => setForm({...form, trial_days: parseInt(e.target.value) || 0})} data-testid="plan-trial-input" /></div>
-                  <div className="space-y-1.5"><Label className="text-xs">Sort Order</Label><Input type="number" value={form.sort_order} onChange={e => setForm({...form, sort_order: parseInt(e.target.value) || 0})} /></div>
+                  <div className="space-y-1.5"><Label className="text-xs">Order on page</Label><Input type="number" value={form.sort_order} onChange={e => setForm({...form, sort_order: parseInt(e.target.value) || 0})} /></div>
                 </div>
               </div>
 
@@ -266,14 +266,14 @@ export default function PlansPage() {
 
               {/* Limits */}
               <div className="space-y-4">
-                <p className="text-[11px] font-semibold uppercase tracking-widest text-zinc-400">Resource Limits</p>
+                <p className="text-[11px] font-semibold uppercase tracking-widest text-zinc-400">Limits</p>
                 <div className="grid grid-cols-2 gap-3">
                   <div className="space-y-1.5"><Label className="text-xs">Max Outlets</Label><Input type="number" min={0} value={form.limits.max_outlets} onChange={e => setLimit('max_outlets', e.target.value)} data-testid="plan-limit-outlets" /></div>
                   <div className="space-y-1.5"><Label className="text-xs">Max Users</Label><Input type="number" min={0} value={form.limits.max_users} onChange={e => setLimit('max_users', e.target.value)} data-testid="plan-limit-users" /></div>
                   <div className="space-y-1.5"><Label className="text-xs">Max Modules</Label><Input type="number" min={0} value={form.limits.max_modules} onChange={e => setLimit('max_modules', e.target.value)} data-testid="plan-limit-modules" /></div>
                   <div className="space-y-1.5"><Label className="text-xs">Max Integrations</Label><Input type="number" min={0} value={form.limits.max_integrations} onChange={e => setLimit('max_integrations', e.target.value)} data-testid="plan-limit-integrations" /></div>
                   <div className="space-y-1.5"><Label className="text-xs">Max Products</Label><Input type="number" min={0} value={form.limits.max_products} onChange={e => setLimit('max_products', e.target.value)} /></div>
-                  <div className="space-y-1.5"><Label className="text-xs">Max Transactions/mo</Label><Input type="number" min={0} value={form.limits.max_transactions_monthly} onChange={e => setLimit('max_transactions_monthly', e.target.value)} /></div>
+                  <div className="space-y-1.5"><Label className="text-xs">Max orders per month</Label><Input type="number" min={0} value={form.limits.max_transactions_monthly} onChange={e => setLimit('max_transactions_monthly', e.target.value)} /></div>
                 </div>
               </div>
 

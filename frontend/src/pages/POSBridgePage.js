@@ -21,7 +21,26 @@ const SYNC_STATUS_CLASSES = {
   partial: 'bg-amber-50 text-amber-700 border-amber-200',
   failed: 'bg-red-50 text-red-700 border-red-200',
   not_provided: 'bg-zinc-50 text-zinc-500 border-zinc-200',
+  queued: 'bg-blue-50 text-blue-700 border-blue-200',
+  pending: 'bg-blue-50 text-blue-700 border-blue-200',
+  running: 'bg-blue-50 text-blue-700 border-blue-200',
+  retrying: 'bg-amber-50 text-amber-700 border-amber-200',
 };
+
+export const SYNC_STATUS_WORDS = {
+  success: 'Up to date', partial: 'Partly updated', failed: "Couldn't refresh", not_provided: 'Not provided by POS',
+  queued: 'Waiting', pending: 'Waiting', running: 'Refreshing…', retrying: 'Retrying soon', not_authorized: 'No access',
+};
+
+// The raw error stays available in "Technical details"; people first see what it means.
+export function friendlyError(text) {
+  const value = String(text || '');
+  if (/\b(502|503|504)\b|Bad Gateway|Service Unavailable|timed? ?out|ECONNRESET|ConnectionError/i.test(value)) return "The POS didn't answer. It may have been starting up; it is retried automatically.";
+  if (/\b401\b|\b403\b|Unauthorized|Forbidden/i.test(value)) return 'The POS refused the connection key. Check the POS connection settings.';
+  if (/\b429\b|rate limit/i.test(value)) return 'The POS asked us to slow down; it is retried automatically.';
+  if (/\b404\b/.test(value)) return "The POS doesn't have this area.";
+  return value.length > 140 ? `${value.slice(0, 140)}…` : value;
+}
 
 const POS_BRIDGE_TIMEOUT_MS = 25000;
 
@@ -56,6 +75,7 @@ export default function POSBridgePage() {
   const livePreview = previewSnapshot?.businessId === selectedBusiness?.id ? previewSnapshot : null;
   const previewVersion = useRef(0);
   const [queuedJobs, setQueuedJobs] = useState([]);
+  const [technical, setTechnical] = useState(false);
   const queueActive = queuedJobs.some(job => ['pending', 'retrying', 'running'].includes(job.status));
 
   const load = useCallback(async (quiet = false) => {
@@ -110,9 +130,10 @@ export default function POSBridgePage() {
       const { data } = await api.post(`/pos-bridge/queue/${resource}`, null, { params, timeout: POS_BRIDGE_TIMEOUT_MS });
       if (activeBusinessId.current !== businessId) return;
       setLastResult(data);
-      if (data.status === 'queued') toast.success(`${resource} sync queued`);
-      else if (data.status === 'success') toast.success(`${data.count || 0} ${resource} synced`);
-      else toast.error(`${resource}: ${data.count || 0} synced, ${data.error_count || 0} failed`);
+      const label = resources.find(row => row.key === resource)?.label || resource;
+      if (data.status === 'queued') toast.success(`${label}: refresh started. It usually takes under a minute.`);
+      else if (data.status === 'success') toast.success(`${label}: ${data.count || 0} records updated`);
+      else toast.error(`${label}: ${data.count || 0} updated, ${data.error_count || 0} could not be read`);
       load();
     } catch (err) {
       if (activeBusinessId.current === businessId) toast.error(formatApiError(err));
@@ -130,9 +151,9 @@ export default function POSBridgePage() {
       const { data } = await api.post('/pos-bridge/sync-all', null, { params, timeout: POS_BRIDGE_TIMEOUT_MS });
       if (activeBusinessId.current !== businessId) return;
       setLastResult(data);
-      if (data.status === 'queued') toast.success('POS sync queued');
-      else if (data.status === 'success') toast.success('POS bridge sync completed');
-      else toast.error(`POS sync incomplete. ${data.skipped_count || 0} resources skipped; review the results and retry.`);
+      if (data.status === 'queued') toast.success('Refreshing every area from the POS. This takes a few minutes; you can leave this page.');
+      else if (data.status === 'success') toast.success('Everything is up to date with the POS');
+      else toast.error(`Some areas were skipped (${data.skipped_count || 0}). See the list below and try again.`);
       await load();
     } catch (err) {
       if (activeBusinessId.current === businessId) toast.error(formatApiError(err));
@@ -162,6 +183,15 @@ export default function POSBridgePage() {
     }
   };
 
+  const statusOf = resource => resource.last_sync?.status || 'never';
+  const RANK = { failed: 0, partial: 1, retrying: 2, never: 3, not_provided: 5 };
+  const sortedResources = [...resources].sort((a, b) => (RANK[statusOf(a)] ?? 4) - (RANK[statusOf(b)] ?? 4));
+  const summary = {
+    total: resources.length,
+    ok: resources.filter(r => statusOf(r) === 'success').length,
+    problems: resources.filter(r => ['failed', 'partial'].includes(statusOf(r))).length,
+    missing: resources.filter(r => statusOf(r) === 'not_provided').length,
+  };
   const previewRows = livePreview?.rows || [];
   const previewColumns = Array.from(new Set(previewRows.slice(0, 20).flatMap(row => Object.keys(row || {}))))
     .filter(key => !['passwordHash', 'password_hash'].includes(key))
@@ -178,34 +208,34 @@ export default function POSBridgePage() {
         <div>
           <div className="flex items-center gap-2">
             <Plug className="h-6 w-6 text-blue-600" />
-          <h1 className="text-2xl font-heading font-semibold text-zinc-950 tracking-tight">POS Bridge</h1>
+          <h1 className="text-2xl font-heading font-semibold text-zinc-950 tracking-tight">POS connection</h1>
           </div>
           <p className="text-sm text-zinc-500 mt-1">
-            Connected bridge for syncing the CashFlow Lite POS project into this admin panel.
+            AdminCore keeps a copy of every POS area and refreshes it automatically. Check here that everything is up to date.
           </p>
         </div>
         <div className="flex items-center gap-2">
           <Button variant="outline" size="sm" onClick={() => load()} disabled={loading} className="gap-1.5">
-            <RefreshCw className={`h-3.5 w-3.5 ${loading ? 'animate-spin' : ''}`} />Refresh
+            <RefreshCw className={`h-3.5 w-3.5 ${loading ? 'animate-spin' : ''}`} />Reload
           </Button>
           <Button variant="outline" size="sm" disabled={setupRequired || !selectedBusiness || Boolean(syncing) || queueActive} onClick={async () => {
             setSyncing('features');
             try {
               await api.post(`/pos-bridge/entitlements/${selectedBusiness.id}/retry`);
-              toast.info('Feature access sync queued');
+              toast.info('Sending the plan and features to the POS again');
               await load(true);
             } catch (error) { toast.error(formatApiError(error)); }
             finally { setSyncing(''); }
-          }}>Sync feature access</Button>
+          }} title="Send this business's plan, features and limits to the POS again">Resend plan to POS</Button>
           <Button size="sm" onClick={syncAll} disabled={setupRequired || !selectedBusiness || !config?.configured || Boolean(syncing) || queueActive} className="gap-1.5 bg-blue-600 hover:bg-blue-700">
-            <RotateCw className={`h-3.5 w-3.5 ${syncing.startsWith('all') ? 'animate-spin' : ''}`} />Sync All
+            <RotateCw className={`h-3.5 w-3.5 ${syncing.startsWith('all') ? 'animate-spin' : ''}`} />Refresh everything
           </Button>
         </div>
       </div>
 
       {config?.retry_after_seconds > 0 && (
         <div role="status" className="rounded-md border border-amber-200 bg-amber-50 p-4 text-sm text-amber-900">
-          POS is limiting requests. Queued syncs will retry automatically after the pause (about {Math.ceil(config.retry_after_seconds / 60)} minutes). Saved data remains available.
+          The POS asked us to slow down. Waiting refreshes continue automatically in about {Math.ceil(config.retry_after_seconds / 60)} minutes. Everything already copied is still available.
         </div>
       )}
 
@@ -214,20 +244,17 @@ export default function POSBridgePage() {
           {config?.configured ? <CheckCircle2 className="h-5 w-5 text-emerald-600 mt-0.5" /> : <AlertCircle className="h-5 w-5 text-amber-600 mt-0.5" />}
           <div className="min-w-0 flex-1">
             <p className={`text-sm font-medium ${config?.configured ? 'text-emerald-900' : 'text-amber-900'}`}>
-              {config?.configured ? 'POS bridge configured' : 'POS bridge not connected yet'}
+              {config?.configured ? 'Connected to the POS' : 'Not connected to a POS yet'}
             </p>
             <p className={`text-sm mt-1 break-all ${config?.configured ? 'text-emerald-800' : 'text-amber-800'}`}>
               {config?.configured
-                ? (config.base_url ? `Using ${config.base_url}` : 'Connected to Taskoora POS.')
-                : config?.env
-                  ? `Set ${config.env.base_url || 'POS_CORE_API_BASE_URL'} on the admin backend when ready.`
-                  : 'Ask Taskoora support to connect POS.'}
+                ? (selectedBusiness ? `${summary.ok} of ${summary.total} areas up to date${summary.problems ? `, ${summary.problems} with a problem` : ''}${summary.missing ? `, ${summary.missing} not provided by this POS version` : ''}.` : 'Choose a business at the top to see its areas.')
+                : 'Taskoora support connects the POS from the server settings.'}
             </p>
           </div>
           {'api_key_configured' in (config || {}) ? (
             <div className="flex flex-col gap-1">
-              <Badge variant="outline" className="text-[11px]">{config.owner_login_configured ? 'Owner login set' : 'No owner login'}</Badge>
-              <Badge variant="outline" className="text-[11px]">{config.api_key_configured ? 'API key set' : 'No API key'}</Badge>
+              <Badge variant="outline" className="text-[11px]">{config.api_key_configured ? 'Connection key set' : 'No connection key'}</Badge>
             </div>
           ) : null}
         </CardContent>
@@ -236,40 +263,41 @@ export default function POSBridgePage() {
       <Card className="shadow-sm border-zinc-200">
         <CardHeader className="px-5 py-4 border-b border-zinc-100">
           <CardTitle className="text-base font-medium text-zinc-900 flex items-center gap-2">
-            <DatabaseZap className="h-4 w-4 text-zinc-500" />Syncable POS Resources
+            <DatabaseZap className="h-4 w-4 text-zinc-500" />Areas copied from the POS
+            <label className="ml-auto flex items-center gap-2 text-xs font-normal text-zinc-500"><input type="checkbox" checked={technical} onChange={e => setTechnical(e.target.checked)} />Technical details</label>
           </CardTitle>
         </CardHeader>
         <CardContent className="p-0">
           <Table>
             <TableHeader>
               <TableRow className="bg-zinc-50 hover:bg-zinc-50">
-                <TableHead className="text-[11px] font-semibold uppercase tracking-widest text-zinc-500">Resource</TableHead>
-                <TableHead className="text-[11px] font-semibold uppercase tracking-widest text-zinc-500">POS Endpoint</TableHead>
-                <TableHead className="text-[11px] font-semibold uppercase tracking-widest text-zinc-500">Admin Storage</TableHead>
-                <TableHead className="text-[11px] font-semibold uppercase tracking-widest text-zinc-500">Mode</TableHead>
-                <TableHead className="text-[11px] font-semibold uppercase tracking-widest text-zinc-500">Local Count</TableHead>
-                <TableHead className="text-[11px] font-semibold uppercase tracking-widest text-zinc-500">Last Sync</TableHead>
-                <TableHead className="text-[11px] font-semibold uppercase tracking-widest text-zinc-500">Health</TableHead>
+                <TableHead className="text-xs font-medium text-zinc-500">Area</TableHead>
+                {technical && <TableHead className="text-xs font-medium text-zinc-500">POS address</TableHead>}
+                {technical && <TableHead className="text-xs font-medium text-zinc-500">Stored in</TableHead>}
+                {technical && <TableHead className="text-xs font-medium text-zinc-500">Kind</TableHead>}
+                <TableHead className="text-xs font-medium text-zinc-500">Records here</TableHead>
+                <TableHead className="text-xs font-medium text-zinc-500">Last updated</TableHead>
+                <TableHead className="text-xs font-medium text-zinc-500">Status</TableHead>
                 <TableHead className="w-56" />
               </TableRow>
             </TableHeader>
             <TableBody>
               {loading ? (
-                <TableRow><TableCell colSpan={8} className="text-center py-12 text-zinc-400">Loading...</TableCell></TableRow>
+                <TableRow><TableCell colSpan={8} className="text-center py-12 text-zinc-400">Loading…</TableCell></TableRow>
               ) : resources.length === 0 ? (
-                <TableRow><TableCell colSpan={8} className="text-center py-12 text-zinc-400">No resources configured</TableCell></TableRow>
-              ) : resources.map(resource => (
+                <TableRow><TableCell colSpan={8} className="text-center py-12 text-zinc-500">{selectedBusiness ? 'No POS areas are available for this business.' : 'Choose a business at the top to see what is copied from its POS.'}</TableCell></TableRow>
+              ) : sortedResources.map(resource => (
                 <TableRow key={resource.key} className="hover:bg-zinc-50/50">
                   <TableCell className="py-3 font-medium text-zinc-900">{resource.label}</TableCell>
-                  <TableCell className="py-3 text-sm font-mono text-zinc-500">/api/{(resource.endpoint_candidates || [resource.endpoint]).join(' | /api/')}</TableCell>
-                  <TableCell className="py-3 text-sm font-mono text-zinc-500">{resource.collection}</TableCell>
-                  <TableCell className="py-3"><Badge variant="outline" className="text-[11px]">{MODE_LABELS[resource.mode] || resource.mode}</Badge></TableCell>
+                  {technical && <TableCell className="py-3 text-xs font-mono text-zinc-500">/api/{(resource.endpoint_candidates || [resource.endpoint]).join(' | /api/')}</TableCell>}
+                  {technical && <TableCell className="py-3 text-xs font-mono text-zinc-500">{resource.collection}</TableCell>}
+                  {technical && <TableCell className="py-3"><Badge variant="outline" className="text-[11px]">{MODE_LABELS[resource.mode] || resource.mode}</Badge></TableCell>}
                   <TableCell className="py-3 text-sm text-zinc-600">{resource.local_count}</TableCell>
                   <TableCell className="py-3 text-sm text-zinc-600">
                     {formatSyncTime(resource.last_sync?.finished_at)}
                     {resource.last_sync?.synced_count !== undefined && (
                       <div className="text-xs text-zinc-400 mt-0.5">
-                        {resource.last_sync.synced_count} synced, {resource.last_sync.error_count || 0} errors
+                        {resource.last_sync.synced_count} received{resource.last_sync.error_count ? `, ${resource.last_sync.error_count} unreadable` : ''}
                       </div>
                     )}
                   </TableCell>
@@ -280,17 +308,17 @@ export default function POSBridgePage() {
                           {resource.last_sync.status === 'success' && <CheckCircle2 className="h-3 w-3 mr-1" />}
                           {resource.last_sync.status === 'partial' && <AlertCircle className="h-3 w-3 mr-1" />}
                           {resource.last_sync.status === 'failed' && <XCircle className="h-3 w-3 mr-1" />}
-                          {resource.last_sync.status === 'not_provided' ? 'Not provided by POS' : resource.last_sync.status}
+                          {SYNC_STATUS_WORDS[resource.last_sync.status] || resource.last_sync.status}
                         </Badge>
                         {(resource.last_sync.errors || []).length > 0 && (
-                          <p className="max-w-72 truncate text-xs text-red-600" title={errorText(resource.last_sync.errors[0])}>
-                            {errorText(resource.last_sync.errors[0])}
+                          <p className="max-w-72 text-xs text-red-600" title={errorText(resource.last_sync.errors[0])}>
+                            {friendlyError(errorText(resource.last_sync.errors[0]))}
                           </p>
                         )}
                       </div>
                     ) : (
                       <Badge variant="outline" className="text-[11px] bg-zinc-50 text-zinc-500 border-zinc-200">
-                        <Clock3 className="h-3 w-3 mr-1" />Never synced
+                        <Clock3 className="h-3 w-3 mr-1" />Not refreshed yet
                       </Badge>
                     )}
                   </TableCell>
@@ -302,8 +330,9 @@ export default function POSBridgePage() {
                         className="h-8 gap-1.5 border-zinc-200"
                         disabled={setupRequired || !selectedBusiness || !config?.configured || Boolean(previewing) || config?.retry_after_seconds > 0}
                         onClick={() => viewLiveResource(resource)}
+                        title="Look at what the POS has right now, without saving it"
                       >
-                        <Eye className={`h-3.5 w-3.5 ${previewing === resource.key ? 'animate-pulse' : ''}`} />Live
+                        <Eye className={`h-3.5 w-3.5 ${previewing === resource.key ? 'animate-pulse' : ''}`} />Preview
                       </Button>
                       <Button
                         variant="outline"
@@ -312,7 +341,7 @@ export default function POSBridgePage() {
                         disabled={setupRequired || !selectedBusiness || !config?.configured || Boolean(syncing) || queueActive}
                         onClick={() => syncResource(resource.key)}
                       >
-                        <RotateCw className={`h-3.5 w-3.5 ${syncing === resource.key || syncing === `all:${resource.key}` ? 'animate-spin' : ''}`} />Sync
+                        <RotateCw className={`h-3.5 w-3.5 ${syncing === resource.key || syncing === `all:${resource.key}` ? 'animate-spin' : ''}`} />Refresh
                       </Button>
                     </div>
                   </TableCell>
@@ -326,7 +355,7 @@ export default function POSBridgePage() {
       {lastResult && (
         <Card className="shadow-sm border-zinc-200">
           <CardHeader className="px-5 py-4 border-b border-zinc-100">
-            <CardTitle className="text-base font-medium text-zinc-900">Last Sync Result</CardTitle>
+            <CardTitle className="text-base font-medium text-zinc-900">What just happened</CardTitle>
           </CardHeader>
           <CardContent className="p-5 space-y-4">
             <div className="grid gap-3 md:grid-cols-2 xl:grid-cols-3">
@@ -335,22 +364,22 @@ export default function POSBridgePage() {
                   <div className="flex items-center justify-between gap-2">
                     <p className="text-sm font-medium text-zinc-900">{resources.find(resource => resource.key === row.key)?.label || row.key}</p>
                     <Badge variant="outline" className={`text-[11px] ${SYNC_STATUS_CLASSES[row.status] || 'bg-zinc-50 text-zinc-600 border-zinc-200'}`}>
-                      {row.status || (row.error_count ? 'failed' : 'success')}
+                      {SYNC_STATUS_WORDS[row.status || (row.error_count ? 'failed' : 'success')] || row.status}
                     </Badge>
                   </div>
                   <div className="mt-2 text-xs text-zinc-500">
-                    {row.count || 0} synced, {row.error_count || 0} errors
+                    {['queued', 'pending', 'running', 'retrying'].includes(row.status) ? 'Will update shortly' : `${row.count || 0} received${row.error_count ? `, ${row.error_count} unreadable` : ''}`}
                   </div>
-                  {row.status === 'retrying' && <p className="mt-2 text-xs text-amber-700">Next attempt: {formatSyncTime(row.run_after)}</p>}
+                  {row.status === 'retrying' && <p className="mt-2 text-xs text-amber-700">Next try: {formatSyncTime(row.run_after)}</p>}
                   {(row.errors || []).length > 0 && (
                     <p className="mt-2 text-xs text-red-600 line-clamp-2" title={errorText(row.errors[0])}>
-                      {errorText(row.errors[0])}
+                      {friendlyError(errorText(row.errors[0]))}
                     </p>
                   )}
                 </div>
               ))}
             </div>
-            <details><summary className="text-sm cursor-pointer">Technical diagnostics</summary><pre className="mt-2 text-xs whitespace-pre-wrap break-words bg-zinc-50 border border-zinc-200 rounded-md p-3 max-h-72 overflow-auto">
+            <details><summary className="text-sm cursor-pointer text-zinc-500">Technical details (for support)</summary><pre className="mt-2 text-xs whitespace-pre-wrap break-words bg-zinc-50 border border-zinc-200 rounded-md p-3 max-h-72 overflow-auto">
               {JSON.stringify(lastResult, null, 2)}
             </pre></details>
           </CardContent>
@@ -361,25 +390,25 @@ export default function POSBridgePage() {
         <DialogContent className="max-w-6xl max-h-[86vh] p-0 overflow-hidden">
           <DialogHeader className="px-5 py-4 border-b border-zinc-100">
             <DialogTitle className="font-heading text-lg">
-              Live POS Data: {livePreview?.resource?.label}
+              What the POS has now: {livePreview?.resource?.label}
             </DialogTitle>
             <p className="text-sm text-zinc-500">
-              Live data from POS. Saved records update when a background or requested refresh completes.
+              A look at the POS right now. Nothing is saved; press “Save this to AdminCore” to update the copy here.
             </p>
           </DialogHeader>
           <div className="px-5 py-3 border-b border-zinc-100 flex items-center justify-between">
             <div className="text-sm text-zinc-600">
-              Rows returned: <span className="font-semibold text-zinc-900">{previewRows.length}</span>
+              Records: <span className="font-semibold text-zinc-900">{previewRows.length}</span>
             </div>
             {livePreview?.resource && (
               <Button size="sm" className="bg-blue-600 hover:bg-blue-700 gap-1.5" disabled={setupRequired || Boolean(syncing)} onClick={() => syncResource(livePreview.resource.key)}>
-                <RotateCw className={`h-3.5 w-3.5 ${syncing === livePreview.resource.key ? 'animate-spin' : ''}`} />Sync This Resource
+                <RotateCw className={`h-3.5 w-3.5 ${syncing === livePreview.resource.key ? 'animate-spin' : ''}`} />Save this to AdminCore
               </Button>
             )}
           </div>
           <ScrollArea className="max-h-[62vh]">
             {previewRows.length === 0 ? (
-              <div className="px-5 py-12 text-center text-sm text-zinc-400">No live POS rows returned</div>
+              <div className="px-5 py-12 text-center text-sm text-zinc-400">The POS has no records here right now</div>
             ) : (
               <div className="min-w-full overflow-x-auto">
                 <Table>
@@ -404,17 +433,17 @@ export default function POSBridgePage() {
                 </Table>
                 {previewRows.length > 100 && (
                   <div className="px-5 py-3 text-xs text-zinc-500 border-t border-zinc-100">
-                    Showing first 100 rows. Sync imports the full POS response.
+                    Showing the first 100. Saving copies all of them.
                   </div>
                 )}
               </div>
             )}
-            <div className="border-t border-zinc-100 p-5">
-              <p className="text-xs font-semibold uppercase tracking-widest text-zinc-400 mb-2">Raw response</p>
+            <details className="border-t border-zinc-100 p-5">
+              <summary className="text-xs text-zinc-500 cursor-pointer mb-2">Technical details (raw POS answer)</summary>
               <pre className="text-xs whitespace-pre-wrap break-words bg-zinc-50 border border-zinc-200 rounded-md p-3">
                 {JSON.stringify(livePreview?.raw, null, 2)}
               </pre>
-            </div>
+            </details>
           </ScrollArea>
         </DialogContent>
       </Dialog>

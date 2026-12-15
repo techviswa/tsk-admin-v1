@@ -618,7 +618,7 @@ async def run_pos_provisioning_job(job: dict):
             progress=progress,
         ), timeout=300)
         if not result.get("configured"):
-            raise HTTPException(status_code=503, detail="POS bridge is not configured")
+            raise HTTPException(status_code=503, detail="This AdminCore is not connected to a POS yet")
         await db.pos_provisioning_jobs.update_one(
             job_filter,
             {"$set": {"status": "synced", "current_step": "complete", "result": result, "owner_password": "", "finished_at": datetime.now(timezone.utc).isoformat(), "updated_at": datetime.now(timezone.utc).isoformat()},
@@ -1329,7 +1329,7 @@ async def ensure_business_module_row(business_id: str, module_slug: str) -> dict
         return row
     module = await db.modules.find_one({"slug": module_slug}, {"_id": 0})
     if not module:
-        raise HTTPException(status_code=404, detail=f"Module {module_slug} not found")
+        raise HTTPException(status_code=404, detail=f"Module not found: {module_slug}")
     row = {
         "id": str(ObjectId()),
         "business_id": business_id,
@@ -2058,7 +2058,7 @@ async def create_business(data: BusinessCreate, request: Request):
 @business_router.post("/{business_id}/provision-pos", status_code=202)
 async def provision_business_to_pos_endpoint(business_id: str, data: BusinessProvisionRequest, request: Request):
     if not POS_CORE_API_BASE_URL:
-        raise HTTPException(status_code=503, detail="POS bridge is not configured")
+        raise HTTPException(status_code=503, detail="This AdminCore is not connected to a POS yet")
     user = await get_current_user(request)
     if user["role"] not in ["platform_admin", "business_owner"]:
         raise HTTPException(status_code=403, detail="Insufficient permissions")
@@ -3241,7 +3241,7 @@ async def sync_user_to_pos(user_id: str, request: Request):
     if not sync_business_ids:
         raise HTTPException(status_code=400, detail="User is not assigned to a POS-syncable business")
     if not POS_CORE_API_BASE_URL:
-        raise HTTPException(status_code=503, detail="POS bridge is not configured")
+        raise HTTPException(status_code=503, detail="This AdminCore is not connected to a POS yet")
     result = await pos_profile_updates.enqueue(target_user, recovered_changes, None, user, operation="sync", original_sync_business_ids=sync_business_ids)
     return {"message": "POS profile update queued", **result}
 
@@ -3660,7 +3660,7 @@ async def create_plan(data: PlanCreate, request: Request):
     user = await get_current_user(request)
     require_platform_permission(user, "plans.write")
     if await db.plans.find_one({"slug": data.slug}):
-        raise HTTPException(status_code=400, detail="Plan slug already exists")
+        raise HTTPException(status_code=400, detail="Another plan already uses this short code")
     doc = {"id": str(ObjectId()), "name": data.name, "slug": data.slug, "description": data.description, "is_active": True, "is_default": False, "trial_days": data.trial_days, "pricing": data.pricing, "limits": data.limits, "included_modules": data.included_modules, "features": data.features, "sort_order": data.sort_order, "created_at": datetime.now(timezone.utc).isoformat(), "updated_at": datetime.now(timezone.utc).isoformat()}
     await db.plans.insert_one(doc)
     await create_audit_log(None, user["id"], user["email"], "created", "plan", doc["id"], {"name": data.name})
@@ -4271,7 +4271,7 @@ POS_ADMIN_RESOURCES = {
 def pos_resource_config(resource: str) -> dict:
     config = POS_ADMIN_RESOURCES.get(resource)
     if not config:
-        raise HTTPException(status_code=404, detail="POS admin resource not found")
+        raise HTTPException(status_code=404, detail="This POS area does not exist")
     return config
 
 def require_pos_resource_writable(config: dict):
@@ -4939,12 +4939,12 @@ def pos_bridge_resource(resource: str) -> dict:
         resource = "staff-shifts"
     config = POS_BRIDGE_RESOURCES.get(resource)
     if not config:
-        raise HTTPException(status_code=404, detail="POS bridge resource not found")
+        raise HTTPException(status_code=404, detail="This POS area does not exist")
     return config
 
 def ensure_pos_bridge_config():
     if not POS_CORE_API_BASE_URL:
-        raise HTTPException(status_code=503, detail="POS bridge is not configured. Set POS_CORE_API_BASE_URL on the admin backend.")
+        raise HTTPException(status_code=503, detail="This AdminCore is not connected to a POS yet. Taskoora support sets the POS address (POS_CORE_API_BASE_URL) on the server.")
 
 def normalize_pos_bridge_rows(payload):
     data = payload.get("data") if isinstance(payload, dict) and "data" in payload else payload
@@ -5989,7 +5989,7 @@ async def sync_bridge_business(row: dict, user: dict, now_ts: str) -> str:
     existing = await db.businesses.find_one({"pos_external_id": external_id}, {"_id": 0})
     incoming_tenant = row.get("tenantId") or row.get("tenant_id")
     if existing and incoming_tenant and existing.get("pos_tenant_id") and incoming_tenant != existing["pos_tenant_id"]:
-        raise HTTPException(status_code=409, detail="POS business tenant identity changed; review the mapping before importing")
+        raise HTTPException(status_code=409, detail="The POS now reports a different account for this business. Check the POS link on the Businesses page before refreshing.")
     source_version = row.get('updated_at')
     if existing and source_version and existing.get('pos_source_updated_at'):
         if datetime.fromisoformat(source_version.replace('Z', '+00:00')) < datetime.fromisoformat(existing['pos_source_updated_at'].replace('Z', '+00:00')):
@@ -6417,7 +6417,7 @@ async def proxy_pos_bridge_resource(resource: str, request: Request, business_id
     if pos_bridge_resource(resource).get('internal_only'):
         require_platform_permission(user, 'privacy.read')
     if not business_id and not is_platform_staff(user):
-        raise HTTPException(status_code=400, detail="business_id is required for POS bridge live data")
+        raise HTTPException(status_code=400, detail="Choose a business first")
     await validate_pos_admin_business(user, business_id)
     await require_pos_bridge_access(user, business_id)
     await pos_read_filter(user, business_id, resource)
@@ -6487,7 +6487,7 @@ async def sync_pos_bridge_resource(resource: str, request: Request, business_id:
 async def perform_manual_pos_import(resource: str, request: Request, business_id: Optional[str]):
     user = await get_pos_bridge_request_user(request)
     if not business_id and not is_platform_staff(user):
-        raise HTTPException(status_code=400, detail="business_id is required for POS bridge sync")
+        raise HTTPException(status_code=400, detail="Choose a business first")
     await validate_pos_admin_business(user, business_id)
     await require_pos_bridge_access(user, business_id)
     config = pos_bridge_resource(resource)
@@ -6639,7 +6639,7 @@ async def receive_pos_bridge_sync_status(request: Request):
         resource = "reservations"
     resource = {"staff": "staff-shifts", "kot": "kitchen-tickets", "qr": "qr-ordering"}.get(resource, resource)
     if resource not in POS_BRIDGE_RESOURCES:
-        raise HTTPException(status_code=400, detail=f"Unsupported POS bridge resource: {resource}")
+        raise HTTPException(status_code=400, detail=f"Unknown POS area: {resource}")
 
     user = await get_pos_bridge_system_user()
     now_ts = datetime.now(timezone.utc).isoformat()
@@ -6853,7 +6853,7 @@ async def queue_pos_bridge_resource(resource: str, request: Request, business_id
         require_platform_permission(user, 'modules.write')
     pos_bridge_resource(resource)
     if not business_id:
-        raise HTTPException(status_code=400, detail="business_id is required for POS bridge sync")
+        raise HTTPException(status_code=400, detail="Choose a business first")
     await validate_pos_admin_business(user, business_id)
     await pos_read_filter(user, business_id, resource)
     await require_pos_bridge_access(user, business_id)
@@ -6866,7 +6866,7 @@ async def queue_pos_bridge_resource(resource: str, request: Request, business_id
 async def sync_all_pos_bridge_resources(request: Request, business_id: Optional[str] = Query(None)):
     user = await get_pos_bridge_request_user(request)
     if not business_id:
-        raise HTTPException(status_code=400, detail="business_id is required for POS bridge sync")
+        raise HTTPException(status_code=400, detail="Choose a business first")
     await validate_pos_admin_business(user, business_id)
     await require_pos_bridge_access(user, business_id)
     await pos_headers_for_admin_business(business_id)

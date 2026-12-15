@@ -53,8 +53,8 @@ export default function SystemHealthPage() {
     <div className="space-y-6" data-testid="system-health-page">
       <div className="flex items-end justify-between gap-3">
         <div>
-          <h1 className="text-2xl font-heading font-semibold text-zinc-950 tracking-tight">System Health</h1>
-          <p className="text-sm text-zinc-500 mt-0.5">Background work queues, the POS link and database indexes</p>
+          <h1 className="text-2xl font-heading font-semibold text-zinc-950 tracking-tight">System health</h1>
+          <p className="text-sm text-zinc-500 mt-0.5">Is everything running? Background jobs, the POS connection and the database</p>
         </div>
         <Button variant="outline" onClick={load} disabled={loading}><RefreshCw className={`h-4 w-4 mr-2 ${loading ? 'animate-spin' : ''}`} />Check again</Button>
       </div>
@@ -66,15 +66,15 @@ export default function SystemHealthPage() {
           <Card className="shadow-sm">
             <CardContent className="p-5 flex flex-wrap items-center gap-6">
               <div><p className="text-xs text-zinc-500">Overall</p><Status ok={health.healthy} okText="All systems healthy" /></div>
-              <div><p className="text-xs text-zinc-500">POS link</p><Status ok={health.bridge?.healthy} okText="Connected" badText={health.bridge?.configured ? 'Problem' : 'Not configured'} /></div>
-              <div><p className="text-xs text-zinc-500">Database indexes</p><Status ok={health.indexes?.healthy} /></div>
+              <div><p className="text-xs text-zinc-500">POS connection</p><Status ok={health.bridge?.healthy} okText="Connected" badText={health.bridge?.configured ? 'Problem' : 'Not configured'} /></div>
+              <div><p className="text-xs text-zinc-500">Database</p><Status ok={health.indexes?.healthy} /></div>
               <p className="text-xs text-zinc-500 ml-auto">Checked {health.checked_at ? new Date(health.checked_at).toLocaleString() : '—'}</p>
             </CardContent>
           </Card>
 
           <Card className="shadow-sm">
             <CardContent className="p-5">
-              <h2 className="text-sm font-semibold text-zinc-900 font-heading mb-1">Work queues</h2>
+              <h2 className="text-sm font-semibold text-zinc-900 font-heading mb-1">Background jobs</h2>
               <p className="text-xs text-zinc-500 mb-3">A job counts as stuck when it has not moved for {Math.round((health.stale_after_seconds || 900) / 60)} minutes. Failed jobs are retried from the screen they belong to.</p>
               <Table>
                 <TableHeader><TableRow><TableHead>Queue</TableHead><TableHead>Waiting / running</TableHead><TableHead>Done</TableHead><TableHead>Stuck</TableHead><TableHead>Failed</TableHead><TableHead>Status</TableHead></TableRow></TableHeader>
@@ -101,7 +101,7 @@ export default function SystemHealthPage() {
 
           <Card className="shadow-sm">
             <CardContent className="p-5 space-y-3">
-              <h2 className="text-sm font-semibold text-zinc-900 font-heading">POS link</h2>
+              <h2 className="text-sm font-semibold text-zinc-900 font-heading">POS connection</h2>
               {health.bridge?.error && <p className="text-sm text-red-700">{health.bridge.error}</p>}
               <div className="grid gap-2 sm:grid-cols-2 md:grid-cols-4">
                 {Object.entries(BRIDGE_CHECKS).map(([key, label]) => (
@@ -113,7 +113,7 @@ export default function SystemHealthPage() {
               </div>
               {health.indexes?.problems?.length > 0 && (
                 <div>
-                  <p className="text-sm font-medium text-zinc-900">Index problems</p>
+                  <p className="text-sm font-medium text-zinc-900">Database problems</p>
                   <ul className="list-disc pl-5 text-sm text-red-700">{health.indexes.problems.map((p, i) => <li key={i}>{typeof p === 'string' ? p : JSON.stringify(p)}</li>)}</ul>
                 </div>
               )}

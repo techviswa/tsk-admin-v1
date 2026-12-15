@@ -68,8 +68,8 @@ export default function SettingsPage() {
     return (
       <div className="text-center py-20" data-testid="settings-page">
         <Building2 className="h-12 w-12 mx-auto text-zinc-300 mb-4" />
-        <h2 className="text-lg font-medium text-zinc-900 font-heading">Select a Business</h2>
-        <p className="text-sm text-zinc-500 mt-1">Choose a business to configure settings</p>
+        <h2 className="text-lg font-medium text-zinc-900 font-heading">Choose a business</h2>
+        <p className="text-sm text-zinc-500 mt-1">Pick one with the business switcher at the top of the page</p>
       </div>
     );
   }
@@ -100,7 +100,7 @@ export default function SettingsPage() {
     <div className="space-y-6" data-testid="settings-page">
       <div>
         <h1 className="text-2xl font-heading font-semibold text-zinc-950 tracking-tight">Settings</h1>
-        <p className="text-sm text-zinc-500 mt-0.5">Configuration for {selectedBusiness.name}</p>
+        <p className="text-sm text-zinc-500 mt-0.5">Business details, regional settings and preferences for {selectedBusiness.name}</p>
       </div>
       <div className="rounded border border-amber-200 bg-amber-50 p-3 text-sm text-amber-900" data-testid="settings-scope-notice">
         These preferences are kept in the admin console only. The POS uses its own business profile (tax rate,

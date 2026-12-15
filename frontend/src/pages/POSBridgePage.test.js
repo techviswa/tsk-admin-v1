@@ -22,7 +22,7 @@ test('late live previews cannot expose the previous business after switching', a
   let oldPreview;
   api.get.mockImplementation(url => url.includes('/proxy/') ? new Promise(resolve => { oldPreview = resolve; }) : regular(url));
   await act(async () => root.render(<POSBridgePage />));
-  await act(async () => [...element.querySelectorAll('button')].find(button => button.textContent === 'Live').click());
+  await act(async () => [...element.querySelectorAll('button')].find(button => button.textContent === 'Preview').click());
   business = { id: 'b', name: 'B' };
   await act(async () => root.render(<POSBridgePage />));
   await act(async () => oldPreview({ data: { rows: [{ name: 'Private A product' }] } }));
@@ -33,7 +33,14 @@ test('incomplete connections cannot issue manual source requests', async () => {
   business = { id: 'a', name: 'A', pos_connection_state: 'setup_required' };
   api.get.mockImplementation(regular);
   await act(async () => root.render(<POSBridgePage />));
-  for (const label of ['Live', 'Sync', 'Sync All', 'Sync feature access']) {
+  for (const label of ['Preview', 'Refresh', 'Refresh everything', 'Resend plan to POS']) {
     expect([...element.querySelectorAll('button')].find(button => button.textContent === label).disabled).toBe(true);
   }
+});
+
+test('connection errors are explained in plain words', () => {
+  const { friendlyError } = require('./POSBridgePage');
+  expect(friendlyError('503 Server Error: Service Unavailable for url: https://pos/api/sync/export/x')).toMatch(/didn't answer/);
+  expect(friendlyError('401 Client Error: Unauthorized')).toMatch(/refused the connection key/);
+  expect(friendlyError('Something specific')).toBe('Something specific');
 });
