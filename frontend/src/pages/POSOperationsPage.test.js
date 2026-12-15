@@ -22,7 +22,7 @@ afterEach(async () => { await act(async () => root.unmount()); });
 
 test('requires a business and never requests cross-business operational data', async () => {
   await act(async () => root.render(<POSOperationsPage />));
-  expect(element.textContent).toContain('Select a business');
+  expect(element.textContent).toContain('Choose a business');
   expect(api.get).not.toHaveBeenCalled();
 });
 

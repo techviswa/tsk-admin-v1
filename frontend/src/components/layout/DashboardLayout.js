@@ -1,7 +1,7 @@
 import { useState, createContext, useContext, useEffect, useCallback, useRef, Suspense } from 'react';
 import { Outlet, Link, useLocation, useNavigate } from 'react-router-dom';
 import { useAuth } from '@/contexts/AuthContext';
-import { isPlatformStaff, hasPlatformPermission } from '@/lib/permissions';
+import { isPlatformStaff, hasPlatformPermission, PLATFORM_ROLE_LABELS } from '@/lib/permissions';
 import api from '@/lib/api';
 import DevelopmentEnvironment from '@/components/DevelopmentEnvironment';
 import { Button } from '@/components/ui/button';
@@ -9,44 +9,14 @@ import { Badge } from '@/components/ui/badge';
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger, DropdownMenuSeparator } from '@/components/ui/dropdown-menu';
 import { Sheet, SheetContent, SheetTrigger } from '@/components/ui/sheet';
 import { ScrollArea } from '@/components/ui/scroll-area';
-import {
-  LayoutDashboard, Building2, MapPin, Blocks, Shield, Settings,
-  Flag, Activity, Plug, ChevronDown, LogOut, Menu, Store, CreditCard, Receipt, Package, Users, SlidersHorizontal, HeartPulse
-} from 'lucide-react';
-import { POS_ADMIN_NAV } from '@/lib/posAdminNav';
-import { ROUTE_MODULES, enabledModuleSet, isModuleEnabled as hasModule } from '@/lib/moduleAccess';
+import { ChevronDown, ChevronRight, LogOut, Menu, Store, Search } from 'lucide-react';
+import { CommandDialog, CommandEmpty, CommandGroup, CommandInput, CommandItem, CommandList } from '@/components/ui/command';
+import { NAV_GROUPS, groupForPath, matchesSearch } from '@/lib/navigation';
+import { enabledModuleSet, isModuleEnabled as hasModule } from '@/lib/moduleAccess';
 
+const OPEN_GROUPS_KEY = 'admincore.navGroups';
 const BusinessContext = createContext(null);
 export function useBusiness() { return useContext(BusinessContext); }
-
-const NAV_ITEMS = [
-  { label: 'Overview', icon: LayoutDashboard, path: '/' },
-  { label: 'Control Center', icon: Store, path: '/control-center' },
-  { type: 'separator', label: 'Management' },
-  { label: 'Owner contacts', icon: Users, path: '/clients' },
-  { label: 'Businesses', icon: Building2, path: '/businesses' },
-  { label: 'Outlets', icon: MapPin, path: '/outlets', moduleSlug: ROUTE_MODULES['/outlets'] },
-  { label: 'Products', icon: Package, path: '/products', moduleSlug: ROUTE_MODULES['/products'] },
-  { type: 'separator', label: 'POS Operations' },
-  ...POS_ADMIN_NAV,
-  { type: 'separator', label: 'Configuration' },
-  { label: 'Modules', icon: Blocks, path: '/modules' },
-  { label: 'Users & Roles', icon: Shield, path: '/users', moduleSlug: ROUTE_MODULES['/users'] },
-  { type: 'separator', label: 'System' },
-  { label: 'Settings', icon: Settings, path: '/settings', moduleSlug: ROUTE_MODULES['/settings'] },
-  { label: 'Feature Flags', icon: Flag, path: '/feature-flags', moduleSlug: ROUTE_MODULES['/feature-flags'] },
-  { type: 'separator', label: 'Billing' },
-  { label: 'Plans', icon: CreditCard, path: '/plans' },
-  { label: 'Subscriptions', icon: Receipt, path: '/subscriptions', moduleSlug: ROUTE_MODULES['/subscriptions'] },
-  { label: 'Business Control', icon: SlidersHorizontal, path: '/business-control', permission: 'subscriptions.read' },
-  { type: 'separator', label: 'Monitoring' },
-  { label: 'Audit Logs', icon: Activity, path: '/audit-logs', moduleSlug: ROUTE_MODULES['/audit-logs'] },
-  { label: 'Integrations', icon: Plug, path: '/integrations', moduleSlug: ROUTE_MODULES['/integrations'] },
-  { label: 'POS Bridge', icon: Plug, path: '/pos-bridge', moduleSlug: ROUTE_MODULES['/pos-bridge'] },
-  { label: 'System Health', icon: HeartPulse, path: '/system-health', permission: 'audit.read' },
-  { type: 'separator', label: 'Account' },
-  { label: 'Security', icon: Shield, path: '/security' },
-];
 
 export default function DashboardLayout() {
   const { user, logout } = useAuth();
@@ -132,52 +102,121 @@ export default function DashboardLayout() {
 
   const moduleEnabled = (moduleSlug) => !selectedBusiness || modulesLoading || isPlatformStaff(user) || hasModule(moduleSet, moduleSlug);
   const navEnabled = item => (!item.permission || hasPlatformPermission(user, item.permission)) && moduleEnabled(item.moduleSlug) && (!item.path?.startsWith('/pos-admin/') || posResources === null || posResources.has(item.path.split('/').pop()));
-  const visibleNavItems = NAV_ITEMS.filter((item, index, items) => {
-    if (item.type !== 'separator') {
-      return navEnabled(item);
-    }
-    const nextSeparatorIndex = items.findIndex((next, nextIndex) => nextIndex > index && next.type === 'separator');
-    const sectionItems = items.slice(index + 1, nextSeparatorIndex === -1 ? items.length : nextSeparatorIndex);
-    return sectionItems.some(next => next.type !== 'separator' && navEnabled(next));
+  const staff = isPlatformStaff(user);
+  const visibleGroups = NAV_GROUPS
+    .map(group => ({ ...group, label: group.id === 'customers' && !staff ? 'My account & plan' : group.label, items: group.items.filter(navEnabled) }))
+    .filter(group => group.items.length > 0);
+  const activeGroup = groupForPath(location.pathname);
+  const [openGroups, setOpenGroups] = useState(() => {
+    try { return JSON.parse(localStorage.getItem(OPEN_GROUPS_KEY)) || { home: true }; } catch { return { home: true }; }
   });
+  const [filter, setFilter] = useState('');
+  const [paletteOpen, setPaletteOpen] = useState(false);
 
-  const NavContent = () => (
-    <ScrollArea className="flex-1 py-4">
-      <nav className="space-y-0.5 px-3">
-        {visibleNavItems.map((item, i) => {
-          if (item.type === 'separator') {
+  useEffect(() => {
+    if (activeGroup) setOpenGroups(current => (current[activeGroup] ? current : { ...current, [activeGroup]: true }));
+  }, [activeGroup]);
+  useEffect(() => { localStorage.setItem(OPEN_GROUPS_KEY, JSON.stringify(openGroups)); }, [openGroups]);
+  useEffect(() => {
+    const onKey = (event) => {
+      if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'k') { event.preventDefault(); setPaletteOpen(open => !open); }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, []);
+
+  const goTo = (path) => { setPaletteOpen(false); setMobileOpen(false); setFilter(''); navigate(path); };
+  const isActive = (path) => location.pathname === path || (path !== '/' && location.pathname.startsWith(`${path}/`));
+  const filtering = filter.trim().length > 0;
+
+  const NavLink = ({ item }) => {
+    const Icon = item.icon;
+    const active = isActive(item.path);
+    return (
+      <Link
+        to={item.path}
+        onClick={() => { setMobileOpen(false); setFilter(''); }}
+        aria-current={active ? 'page' : undefined}
+        data-testid={`nav-${item.label.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '')}`}
+        className={`flex items-center gap-3 px-3 py-1.5 rounded-md text-sm transition-colors ${
+          active ? 'bg-white text-zinc-950 font-medium shadow-sm border border-zinc-200/60' : 'text-zinc-600 hover:bg-white/70 hover:text-zinc-900'
+        }`}
+      >
+        <Icon className={`h-4 w-4 shrink-0 ${active ? 'text-blue-600' : 'text-zinc-400'}`} />
+        <span className="truncate">{item.label}</span>
+      </Link>
+    );
+  };
+
+  const navContent = (
+    <div className="flex-1 flex flex-col min-h-0">
+      <div className="px-3 pt-3 pb-2">
+        <div className="relative">
+          <Search className="absolute left-2.5 top-1/2 -translate-y-1/2 h-3.5 w-3.5 text-zinc-400" />
+          <input
+            value={filter}
+            onChange={(e) => setFilter(e.target.value)}
+            placeholder="Find a page…"
+            aria-label="Find a page"
+            data-testid="nav-filter"
+            className="w-full h-8 rounded-md border border-zinc-200 bg-white pl-8 pr-12 text-sm placeholder:text-zinc-400 focus:outline-none focus:ring-2 focus:ring-blue-500/30"
+          />
+          <kbd className="absolute right-2 top-1/2 -translate-y-1/2 hidden md:inline text-[10px] text-zinc-400 border border-zinc-200 rounded px-1">Ctrl K</kbd>
+        </div>
+      </div>
+      <ScrollArea className="flex-1">
+        <nav className="px-3 pb-4 space-y-1" aria-label="Main">
+          {visibleGroups.map(group => {
+            const items = filtering ? group.items.filter(item => matchesSearch({ ...item, groupLabel: group.label }, filter)) : group.items;
+            if (items.length === 0) return null;
+            const open = filtering || group.id === 'home' || openGroups[group.id];
             return (
-              <div key={i} className="pt-5 pb-1.5 px-3">
-                <span className="text-[11px] font-semibold uppercase tracking-widest text-zinc-400">{item.label}</span>
+              <div key={group.id} data-testid={`nav-group-${group.id}`}>
+                {group.id !== 'home' && (
+                  <button
+                    type="button"
+                    onClick={() => setOpenGroups(current => ({ ...current, [group.id]: !current[group.id] }))}
+                    aria-expanded={Boolean(open)}
+                    className="w-full flex items-center justify-between px-3 pt-4 pb-1.5 text-[11px] font-semibold uppercase tracking-widest text-zinc-400 hover:text-zinc-600"
+                  >
+                    <span>{group.label}</span>
+                    {!filtering && (open ? <ChevronDown className="h-3 w-3" /> : <ChevronRight className="h-3 w-3" />)}
+                  </button>
+                )}
+                {open && <div className="space-y-0.5">{items.map(item => <NavLink key={item.path} item={item} />)}</div>}
               </div>
             );
-          }
-          const Icon = item.icon;
-          const active = location.pathname === item.path || (item.path !== '/' && location.pathname.startsWith(`${item.path}/`));
-          return (
-            <Link
-              key={item.path}
-              to={item.path}
-              onClick={() => setMobileOpen(false)}
-              data-testid={`nav-${item.label.toLowerCase().replace(/\s+&?\s*/g, '-')}`}
-              className={`flex items-center gap-3 px-3 py-2 rounded-md text-sm font-medium transition-all duration-200 ${
-                active
-                  ? 'bg-white text-zinc-950 shadow-sm border border-zinc-200/60'
-                  : 'text-zinc-500 hover:bg-white/60 hover:text-zinc-800'
-              }`}
-            >
-              <Icon className="h-4 w-4 shrink-0" />
-              {item.label}
-            </Link>
-          );
-        })}
-      </nav>
-    </ScrollArea>
+          })}
+          {filtering && visibleGroups.every(group => !group.items.some(item => matchesSearch({ ...item, groupLabel: group.label }, filter))) && (
+            <p className="px-3 py-6 text-sm text-zinc-500">No page matches "{filter}".</p>
+          )}
+        </nav>
+      </ScrollArea>
+    </div>
   );
 
   return (
     <BusinessContext.Provider value={{ businesses, businessesLoaded, selectedBusiness, selectBusiness, clearBusiness: () => selectBusiness(null), refreshBusinesses: fetchBusinesses, businessModules, refreshBusinessModules: fetchBusinessModules, modulesLoading, moduleSet, isModuleEnabled: moduleEnabled }}>
       <div className="min-h-screen bg-[#F4F4F5]">
+        <CommandDialog open={paletteOpen} onOpenChange={setPaletteOpen}>
+          <CommandInput placeholder="Go to… (try “payroll”, “gst”, “trial”)" />
+          <CommandList>
+            <CommandEmpty>No page found.</CommandEmpty>
+            {visibleGroups.map(group => (
+              <CommandGroup key={group.id} heading={group.label}>
+                {group.items.map(item => {
+                  const Icon = item.icon;
+                  return (
+                    <CommandItem key={item.path} value={`${item.label} ${group.label} ${item.keywords || ''}`} onSelect={() => goTo(item.path)}>
+                      <Icon className="mr-2 h-4 w-4 text-zinc-500" />{item.label}
+                    </CommandItem>
+                  );
+                })}
+              </CommandGroup>
+            ))}
+          </CommandList>
+        </CommandDialog>
+
         {/* Top Navigation */}
         <header className="h-14 fixed top-0 w-full bg-white/90 backdrop-blur-lg border-b border-zinc-200 z-50 flex items-center px-4 md:px-6" data-testid="top-nav">
           <Sheet open={mobileOpen} onOpenChange={setMobileOpen}>
@@ -191,7 +230,7 @@ export default function DashboardLayout() {
                 <Store className="h-5 w-5 text-blue-600" />
                 <span className="font-heading font-semibold text-zinc-900">AdminCore</span>
               </div>
-              <NavContent />
+              {navContent}
             </SheetContent>
           </Sheet>
 
@@ -218,7 +257,7 @@ export default function DashboardLayout() {
                     <div className="w-2.5 h-2.5 rounded-full shrink-0 bg-zinc-300" />
                     <div className="flex-1 min-w-0">
                       <p className="text-sm font-medium truncate">All businesses</p>
-                      <p className="text-[11px] text-zinc-400">Platform-wide admin</p>
+                      <p className="text-[11px] text-zinc-400">See everything across Taskoora</p>
                     </div>
                   </div>
                 </DropdownMenuItem>
@@ -245,6 +284,9 @@ export default function DashboardLayout() {
           )}
 
           <div className="flex-1" />
+          <Button variant="outline" onClick={() => setPaletteOpen(true)} className="hidden md:flex h-8 mr-2 gap-2 text-sm text-zinc-500 border-zinc-200 w-56 justify-start" data-testid="open-search">
+            <Search className="h-3.5 w-3.5" />Search pages…<kbd className="ml-auto text-[10px] border border-zinc-200 rounded px-1">Ctrl K</kbd>
+          </Button>
 
           <DropdownMenu>
             <DropdownMenuTrigger asChild>
@@ -260,7 +302,7 @@ export default function DashboardLayout() {
               <div className="px-3 py-2">
                 <p className="text-sm font-medium text-zinc-900">{user?.name}</p>
                 <p className="text-xs text-zinc-500">{user?.email}</p>
-                <Badge className="mt-1.5 text-[10px] bg-blue-50 text-blue-700 border-blue-100 hover:bg-blue-50">{user?.role?.replace(/_/g, ' ')}</Badge>
+                <Badge className="mt-1.5 text-[10px] bg-blue-50 text-blue-700 border-blue-100 hover:bg-blue-50">{PLATFORM_ROLE_LABELS[user?.role] || user?.role?.replace(/_/g, ' ')}</Badge>
               </div>
               <DropdownMenuSeparator />
               <DropdownMenuItem onClick={handleLogout} data-testid="logout-btn" className="text-red-600 focus:text-red-600">
@@ -273,9 +315,9 @@ export default function DashboardLayout() {
 
         {/* Desktop Sidebar */}
         <aside className="fixed left-0 top-14 w-64 h-[calc(100vh-3.5rem)] bg-[#FAFAFA] border-r border-zinc-200 hidden md:flex flex-col" data-testid="sidebar">
-          <NavContent />
+          {navContent}
           <div className="p-4 border-t border-zinc-200">
-            <div className="text-[10px] text-zinc-400 font-medium">AdminCore v1.0</div>
+            <div className="text-[10px] text-zinc-400 font-medium">Taskoora AdminCore</div>
           </div>
         </aside>
 

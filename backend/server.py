@@ -42,7 +42,7 @@ from pos_operations import OPERATIONS, register_operations, reconcile_snapshot
 from pos_privacy import ProjectionPrivacy
 from pos_export_client import await_export
 from operations_health import queue_health
-from pos_projection import summarize as summarize_pos_collection, require_local_write, payment_groups, report_filter, bill_revenue_expression, bill_revenue, kitchen_groups
+from pos_projection import summarize as summarize_pos_collection, require_local_write, payment_groups, report_filter, bill_revenue_expression, bill_revenue, kitchen_groups, money as pos_money
 from pos_reconciliation import PosReconciler, import_lease
 from pos_access import tenant_read_scope, membership as pos_membership, management_role
 from pos_product_commands import ProductCommands
@@ -3550,6 +3550,97 @@ async def get_dashboard_stats(request: Request, business_id: Optional[str] = Que
         revenue_definition="Invoice totals after refunds, including tax; void and cancelled invoices excluded. Not cash receipts.",
     )
     return result
+
+
+@dashboard_router.get("/sales-trend")
+async def get_sales_trend(request: Request, business_id: str = Query(...), days: int = Query(14, ge=7, le=90)):
+    """Daily sales (invoice totals after refunds, void and cancelled excluded) per Indian calendar day, so the
+    home page can show a trend. Days without sales are returned as zero; mixed currencies are never summed."""
+    user = await get_current_user(request)
+    query = await pos_read_filter(user, business_id, "reports")
+    start = (datetime.now(timezone.utc) + timedelta(hours=5, minutes=30)).date() - timedelta(days=days - 1)
+    amount = {"$convert": {"input": bill_revenue_expression(), "to": "decimal", "onError": None, "onNull": None}}
+    day = {"$dateToString": {"format": "%Y-%m-%d", "timezone": "Asia/Kolkata",
+                             "date": {"$dateFromString": {"dateString": "$created_at", "onError": None, "onNull": None}}}}
+    rows = await db.pos_bills.aggregate([
+        {"$match": {"$and": [query, {"status": {"$nin": ["void", "cancelled", "canceled"]}},
+                             {"created_at": {"$gte": (start - timedelta(days=1)).isoformat()}}]}},
+        {"$project": {"day": day, "amount": amount,
+                      "currency": {"$ifNull": ["$currency", {"$ifNull": ["$metadata.currency", "unspecified"]}]}}},
+        {"$match": {"day": {"$gte": start.isoformat()}}},
+        {"$group": {"_id": {"day": "$day", "currency": "$currency"}, "amount": {"$sum": "$amount"}, "bills": {"$sum": 1}}},
+    ]).to_list(1000)
+    currencies = sorted({row["_id"]["currency"] for row in rows})
+    by_day = {}
+    for row in rows:
+        entry = by_day.setdefault(row["_id"]["day"], {"amount": 0, "bills": 0})
+        entry["amount"] += pos_money(row["amount"]) or 0
+        entry["bills"] += row["bills"]
+    series = []
+    for offset in range(days):
+        date = (start + timedelta(days=offset)).isoformat()
+        entry = by_day.get(date, {"amount": 0, "bills": 0})
+        series.append({"date": date, "amount": None if len(currencies) > 1 else round(entry["amount"], 2), "bills": entry["bills"]})
+    return {"days": series, "currency": currencies[0] if len(currencies) == 1 else ("mixed" if currencies else None),
+            "definition": "Invoice totals after refunds, including tax, by Indian calendar day. Void and cancelled invoices excluded."}
+
+
+@dashboard_router.get("/attention")
+async def get_attention_items(request: Request):
+    """What platform staff should look at today, most urgent first. Every item links to the screen that fixes it."""
+    user = await get_current_user(request)
+    if not is_platform_staff(user):
+        raise HTTPException(status_code=403, detail="Only Taskoora staff see the platform attention list")
+    require_platform_permission(user, "businesses.read")
+    now = datetime.now(timezone.utc)
+    names = {b["id"]: b.get("name") or "Unnamed business" async for b in db.businesses.find({}, {"_id": 0, "id": 1, "name": 1})}
+    items = []
+
+    def add(severity, kind, business_id, title, detail, link):
+        items.append({"severity": severity, "kind": kind, "business_id": business_id,
+                      "business_name": names.get(business_id, "Unknown business"), "title": title, "detail": detail, "link": link})
+
+    async for sub in db.subscriptions.find({"status": {"$in": ["past_due", "suspended", "expired", "trial", "trialing"]}}, {"_id": 0}):
+        status, business_id = sub.get("status"), sub.get("business_id")
+        if status in ("past_due", "suspended", "expired"):
+            words = {"past_due": "Payment overdue", "suspended": "Subscription suspended", "expired": "Subscription expired"}[status]
+            add("high" if status != "expired" else "medium", "billing", business_id, words,
+                "The owner may lose access to paid features.", "/subscriptions")
+            continue
+        try:
+            trial_end = datetime.fromisoformat(str(sub.get("trial_end")).replace("Z", "+00:00"))
+            trial_end = trial_end if trial_end.tzinfo else trial_end.replace(tzinfo=timezone.utc)
+        except ValueError:
+            continue
+        days_left = (trial_end - now).days
+        if days_left < 0:
+            add("medium", "trial", business_id, "Trial has ended", "Convert to a paid plan or extend the trial.", "/subscriptions")
+        elif days_left <= 7:
+            add("medium", "trial", business_id, f"Trial ends in {days_left} day{'s' if days_left != 1 else ''}",
+                "A good moment to call the owner about a paid plan.", "/subscriptions")
+
+    async for business in db.businesses.find({"pos_connection_state": "setup_required"}, {"_id": 0, "id": 1}):
+        add("high", "pos", business["id"], "POS connection needs setup", "Automatic updates from the POS are paused.", "/businesses")
+
+    failed = db.pos_change_jobs.aggregate([
+        {"$match": {"status": "failed"}},
+        {"$group": {"_id": {"business_id": "$business_id", "plan": {"$eq": ["$resource", "tenant-entitlements"]}}, "count": {"$sum": 1}}},
+    ])
+    async for row in failed:
+        business_id, plan_delivery = row["_id"]["business_id"], row["_id"]["plan"]
+        if plan_delivery:
+            add("high", "pos", business_id, "Plan change has not reached the POS",
+                "It is retried automatically every 15 minutes. Check the POS is online.", "/business-control")
+        else:
+            add("low", "sync", business_id, f"{row['count']} POS area{'s' if row['count'] != 1 else ''} could not be refreshed",
+                "Retried automatically; open POS connection to retry now.", "/pos-bridge")
+
+    order = {"high": 0, "medium": 1, "low": 2}
+    items.sort(key=lambda item: (order[item["severity"]], item["business_name"] or ""))
+    counts = {}
+    async for row in db.subscriptions.aggregate([{"$group": {"_id": "$status", "count": {"$sum": 1}}}]):
+        counts[row["_id"] or "unknown"] = row["count"]
+    return {"items": items, "subscriptions_by_status": counts, "checked_at": now.isoformat()}
 
 
 # ===================================================================
