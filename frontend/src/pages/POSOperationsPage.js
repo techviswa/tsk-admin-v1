@@ -8,7 +8,7 @@ import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Badge } from '@/components/ui/badge';
 import { Sheet, SheetContent, SheetHeader, SheetTitle } from '@/components/ui/sheet';
-import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
+import { Table, TableSkeletonRows, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
 
 const PAGE_SIZE = 50;
 
@@ -70,14 +70,14 @@ export default function POSOperationsPage() {
 
   if (!config) return <p>Unknown POS module.</p>;
   const [about, emptyHint] = POS_AREA_HELP[resource] || ['', ''];
-  if (!businessId) return <div className="p-12 text-center"><h1 className="text-xl font-semibold">{config.title}</h1>{about && <p className="mt-2 text-zinc-600">{about}</p>}<p className="mt-2 text-zinc-500">Choose a business from the switcher at the top to see its records.</p></div>;
+  if (!businessId) return <div className="p-12 text-center"><h1 className="text-xl font-heading font-semibold text-zinc-950">{config.title}</h1>{about && <p className="mt-2 text-zinc-600">{about}</p>}<p className="mt-2 text-zinc-500">Choose a business from the switcher at the top to see its records.</p></div>;
 
   const rows = data?.records || [];
   const total = data?.pagination?.total ?? data?.summary?.total ?? 0;
   return (
     <div className="space-y-5" data-testid="pos-operations-page">
       <div className="flex flex-wrap items-start justify-between gap-4">
-        <div><h1 className="text-2xl font-semibold">{config.title}</h1>{about && <p className="mt-1 text-sm text-zinc-700">{about}</p>}<p className="mt-1 text-xs text-zinc-500">{selectedBusiness.name} · A read-only copy from the POS. Make changes in the POS app.</p></div>
+        <div><h1 className="text-2xl font-heading font-semibold text-zinc-950 tracking-tight">{config.title}</h1>{about && <p className="mt-1 text-sm text-zinc-700">{about}</p>}<p className="mt-1 text-xs text-zinc-500">{selectedBusiness.name} · A read-only copy from the POS. Make changes in the POS app.</p></div>
         <Button variant="outline" onClick={refresh} disabled={loading || pending || selectedBusiness.pos_connection_state === 'setup_required'}>Refresh from POS</Button>
       </div>
       {error && <p role="alert" className="rounded border border-red-200 bg-red-50 p-3 text-sm text-red-700">{error}</p>}
@@ -88,7 +88,7 @@ export default function POSOperationsPage() {
       <div className="overflow-x-auto rounded-lg border bg-white">
         <Table><TableHeader><TableRow>{config.columns.map(([label]) => <TableHead key={label}>{label}</TableHead>)}<TableHead>Status</TableHead><TableHead>Details</TableHead></TableRow></TableHeader>
           <TableBody>
-            {loading && !data ? <TableRow><TableCell colSpan={config.columns.length + 2}>Loading POS records…</TableCell></TableRow> : rows.length === 0 ? <TableRow><TableCell colSpan={config.columns.length + 2} className="py-12 text-center" data-testid="empty-state">{pending ? <span className="text-zinc-500">Getting the latest from the POS…</span> : search ? <span className="text-zinc-500">Nothing matches “{search}”.</span> : <div className="space-y-1"><p className="font-medium text-zinc-700">Nothing here yet</p><p className="text-sm text-zinc-500">{emptyHint || 'Records appear here after the POS sends them.'}</p></div>}</TableCell></TableRow> : rows.map(row => (
+            {loading && !data ? <TableSkeletonRows columns={config.columns.length + 2} /> : rows.length === 0 ? <TableRow><TableCell colSpan={config.columns.length + 2} className="py-12 text-center" data-testid="empty-state">{pending ? <span className="text-zinc-500">Getting the latest from the POS…</span> : search ? <span className="text-zinc-500">Nothing matches “{search}”.</span> : <div className="space-y-1"><p className="font-medium text-zinc-700">Nothing here yet</p><p className="text-sm text-zinc-500">{emptyHint || 'Records appear here after the POS sends them.'}</p></div>}</TableCell></TableRow> : rows.map(row => (
               <TableRow key={row.id}>{config.columns.map(([label, key, format]) => <TableCell key={label}>{displayValue(sourceValue(row, key), format, recordCurrency(row))}</TableCell>)}<TableCell>{(() => { const st = statusDisplay(row.status); return <Badge variant="outline" className={st.className}>{st.text}</Badge>; })()}</TableCell><TableCell><Button variant="ghost" onClick={() => setDetail({ scope, record: row })}>View</Button></TableCell></TableRow>
             ))}
           </TableBody>

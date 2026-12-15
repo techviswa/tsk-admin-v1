@@ -7,7 +7,8 @@ import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from '@/components/ui/card';
 import { Tabs, TabsList, TabsTrigger, TabsContent } from '@/components/ui/tabs';
-import { Store, AlertCircle, Eye, EyeOff } from 'lucide-react';
+import { AlertCircle, Eye, EyeOff } from 'lucide-react';
+import { BrandMark } from '@/components/Brand';
 
 export default function LoginPage() {
   const { login, register, verifyMfa } = useAuth();
@@ -78,14 +79,25 @@ export default function LoginPage() {
   };
 
   return (
-    <div className="min-h-screen bg-zinc-50 flex items-center justify-center p-4">
+    <div className="min-h-screen bg-zinc-50 lg:grid lg:grid-cols-2">
+      <aside className="hidden lg:flex flex-col justify-between bg-gradient-to-br from-blue-700 via-blue-600 to-indigo-700 p-12 text-white">
+        <div className="flex items-center gap-2"><BrandMark size={32} /><span className="font-heading text-lg font-semibold">Taskoora</span></div>
+        <div className="space-y-6 max-w-md">
+          <h2 className="text-3xl font-heading font-semibold leading-tight">Run every restaurant on Taskoora from one place.</h2>
+          <ul className="space-y-3 text-blue-50">
+            {['Add a restaurant and its POS login in four steps', 'Change plans and see exactly what changes first', 'Spot problems before owners call: overdue payments, ending trials, POS issues'].map(line => (
+              <li key={line} className="flex items-start gap-2"><span className="mt-1.5 h-1.5 w-1.5 rounded-full bg-blue-200 shrink-0" />{line}</li>
+            ))}
+          </ul>
+        </div>
+        <p className="text-xs text-blue-200">Taskoora Admin · for Taskoora staff and business owners</p>
+      </aside>
+      <div className="flex min-h-screen items-center justify-center p-4 lg:min-h-0">
       <div className="w-full max-w-sm">
         <div className="text-center mb-8">
-          <div className="w-14 h-14 bg-blue-600 rounded-2xl flex items-center justify-center mx-auto mb-4 shadow-lg shadow-blue-600/20">
-            <Store className="h-7 w-7 text-white" />
-          </div>
-          <h1 className="text-3xl font-heading font-semibold text-zinc-950 tracking-tight">AdminCore</h1>
-          <p className="text-sm text-zinc-500 mt-1">Taskoora admin: manage every business, plan and POS</p>
+          <div className="flex justify-center mb-4"><BrandMark size={52} /></div>
+          <h1 className="text-3xl font-heading font-semibold text-zinc-950 tracking-tight">Sign in to Taskoora</h1>
+          <p className="text-sm text-zinc-500 mt-1">Admin for businesses, plans and the POS</p>
         </div>
 
         <Card className="shadow-sm border-zinc-200">
@@ -114,7 +126,7 @@ export default function LoginPage() {
             ) : (
             <Tabs value={registrationOpen ? tab : 'login'} onValueChange={setTab}>
               <TabsList className={`grid w-full ${registrationOpen ? 'grid-cols-2' : 'grid-cols-1'} mb-6 bg-zinc-100/80`} data-testid="auth-tabs">
-                <TabsTrigger value="login" data-testid="login-tab">Sign In</TabsTrigger>
+                <TabsTrigger value="login" data-testid="login-tab">Sign in</TabsTrigger>
                 {registrationOpen && <TabsTrigger value="register" data-testid="register-tab">Register</TabsTrigger>}
               </TabsList>
 
@@ -129,19 +141,19 @@ export default function LoginPage() {
                 <form onSubmit={handleLogin} className="space-y-4">
                   <div className="space-y-2">
                     <Label htmlFor="login-email">Email</Label>
-                    <Input id="login-email" type="email" placeholder="admin@admin.com" value={email} onChange={e => setEmail(e.target.value)} required data-testid="login-email" />
+                    <Input id="login-email" type="email" placeholder="you@yourbusiness.com" autoComplete="email" autoFocus value={email} onChange={e => setEmail(e.target.value)} required data-testid="login-email" />
                   </div>
                   <div className="space-y-2">
                     <Label htmlFor="login-password">Password</Label>
                     <div className="relative">
-                      <Input id="login-password" type={showPassword ? 'text' : 'password'} placeholder="Enter password" value={password} onChange={e => setPassword(e.target.value)} required data-testid="login-password" className="pr-10" />
+                      <Input id="login-password" type={showPassword ? 'text' : 'password'} placeholder="Your password" autoComplete="current-password" value={password} onChange={e => setPassword(e.target.value)} required data-testid="login-password" className="pr-10" />
                       <Button type="button" variant="ghost" size="icon" className="absolute right-1 top-1 h-8 w-8 text-zinc-500 hover:text-zinc-900" onClick={() => setShowPassword(value => !value)} aria-label={showPassword ? 'Hide password' : 'Show password'}>
                         {showPassword ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
                       </Button>
                     </div>
                   </div>
                   <Button type="submit" className="w-full bg-blue-600 hover:bg-blue-700" disabled={loading} data-testid="login-submit">
-                    {loading ? 'Signing in...' : 'Sign In'}
+                    {loading ? 'Signing in…' : 'Sign in'}
                   </Button>
                 </form>
               </TabsContent>
@@ -180,6 +192,7 @@ export default function LoginPage() {
             Local development — sign in with your local administrator account.
           </p>
         )}
+      </div>
       </div>
     </div>
   );

@@ -9,7 +9,7 @@ import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Badge } from '@/components/ui/badge';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
-import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
+import { Table, TableSkeletonRows, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
 import { Sheet, SheetContent, SheetHeader, SheetTitle } from '@/components/ui/sheet';
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
 import { MapPin, Plus, MoreHorizontal, Pencil, Trash2, Building2 } from 'lucide-react';
@@ -166,7 +166,7 @@ export default function OutletsPage() {
           </TableHeader>
           <TableBody>
             {loading ? (
-              <TableRow><TableCell colSpan={7} className="text-center py-12 text-zinc-400">Loading...</TableCell></TableRow>
+              <TableSkeletonRows columns={7} />
             ) : outlets.length === 0 ? (
               <TableRow><TableCell colSpan={7} className="text-center py-12 text-zinc-400">{status === 'all' ? 'No outlets yet' : `No ${status} outlets. Choose All statuses to review other outlets.`}</TableCell></TableRow>
             ) : outlets.map(o => (

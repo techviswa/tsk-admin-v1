@@ -6,7 +6,7 @@ import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Badge } from '@/components/ui/badge';
-import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
+import { Table, TableSkeletonRows, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
 import { Sheet, SheetContent, SheetHeader, SheetTitle } from '@/components/ui/sheet';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
@@ -157,7 +157,7 @@ export default function ClientsPage() {
           </TableHeader>
           <TableBody>
             {loading ? (
-              <TableRow><TableCell colSpan={5} className="text-center py-12 text-zinc-400">Loading...</TableCell></TableRow>
+              <TableSkeletonRows columns={5} />
               ) : error ? <TableRow><TableCell colSpan={5} role="alert" className="py-8 text-center text-red-700">Clients could not load: {error} <Button variant="outline" onClick={fetchClients}>Retry</Button></TableCell></TableRow> : clients.length === 0 ? (
                 <TableRow><TableCell colSpan={5} className="text-center py-12 text-zinc-500">{selectedBusiness ? 'No owner contact is linked to this business. Login users and POS customers are managed separately.' : 'No owner contacts match these filters.'}</TableCell></TableRow>
             ) : clients.map(client => (

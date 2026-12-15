@@ -3,7 +3,7 @@ import api, { formatApiError } from '@/lib/api';
 import { toast } from 'sonner';
 import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
-import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
+import { Table, TableSkeletonRows, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
 import { Sheet, SheetContent, SheetHeader, SheetTitle } from '@/components/ui/sheet';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { Label } from '@/components/ui/label';
@@ -276,7 +276,7 @@ export default function SubscriptionsPage() {
           </TableHeader>
           <TableBody>
             {loading ? (
-              <TableRow><TableCell colSpan={7} className="text-center py-12 text-zinc-400">Loading...</TableCell></TableRow>
+              <TableSkeletonRows columns={7} />
             ) : subscriptions.length === 0 ? (
               <TableRow><TableCell colSpan={7} className="text-center py-12 text-zinc-400">No subscriptions yet</TableCell></TableRow>
             ) : subscriptions.map(sub => (
