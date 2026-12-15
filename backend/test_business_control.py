@@ -240,6 +240,34 @@ class AdvertisedExportTests(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(await self.check({"product_commands": 1}, "notifications"))
 
 
+class PlanPreviewTests(Base):
+    async def test_preview_lists_gains_losses_and_limit_changes(self):
+        class Rows:
+            def __init__(self, rows): self.rows = rows
+            async def to_list(self, _): return self.rows
+        ents = {"starter": ["pos.basic", "tables.basic"], "pro": ["pos.basic", "tables.basic", "kot.basic", "qr.dynamic"]}
+        lims = {"starter": [{"limit_code": "outlets.max", "value": 1}], "pro": [{"limit_code": "outlets.max", "value": 3}]}
+        plans = {"p-starter": {"id": "p-starter", "name": "Starter", "slug": "starter"}, "p-pro": {"id": "p-pro", "name": "Pro", "slug": "pro", "pricing": {"monthly": 2999}}}
+        slug = lambda q: plans[q["plan_id"]]["slug"]
+        db = SimpleNamespace(
+            plans=SimpleNamespace(find_one=AsyncMock(side_effect=lambda q, p=None: plans.get(q["id"]))),
+            subscriptions=SimpleNamespace(find_one=AsyncMock(return_value={"id": "s1", "plan_id": "p-starter", "status": "active", "billing_cycle": "monthly"})),
+            plan_entitlements=SimpleNamespace(find=lambda q, p=None: Rows([{"feature_code": c} for c in ents[slug(q)]])),
+            plan_limits=SimpleNamespace(find=lambda q, p=None: Rows(lims[slug(q)])),
+            business_entitlement_overrides=SimpleNamespace(count_documents=AsyncMock(return_value=1)),
+            business_limit_overrides=SimpleNamespace(count_documents=AsyncMock(return_value=0)),
+            business_addons=SimpleNamespace(count_documents=AsyncMock(return_value=2)),
+        )
+        self.common(db=db)
+        result = await server.preview_plan_change("b1", REQUEST, plan_id="p-pro")
+        self.assertEqual(result["gained"], ["kot", "qr-studio"])
+        self.assertEqual(result["lost"], [])
+        self.assertEqual(result["limits"], [{"key": "outlets", "before": 1, "after": 3}])
+        self.assertEqual((result["pos_plan_before"], result["pos_plan_after"]), ("starter", "growth"))
+        self.assertEqual((result["overrides_kept"], result["addons_kept"]), (1, 2))
+        self.assertTrue(result["available_in_pos"])
+
+
 class QrStudioMappingTests(unittest.TestCase):
     def test_qr_studio_follows_qr_features_and_the_qr_module_switch(self):
         ents = {"plan": {"slug": "pro"}, "features": {"qr.dynamic": True}, "limits": {}, "module_overrides": {}}

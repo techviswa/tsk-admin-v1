@@ -30,6 +30,9 @@ const POSAdminPage = lazy(() => import("@/pages/POSAdminPage"));
 const POSOperationsPage = lazy(() => import("@/pages/POSOperationsPage"));
 const POSBridgePage = lazy(() => import("@/pages/POSBridgePage"));
 const BusinessControlPage = lazy(() => import("@/pages/BusinessControlPage"));
+const NewBusinessWizard = lazy(() => import("@/pages/NewBusinessWizard"));
+const ChangePlanPage = lazy(() => import("@/pages/ChangePlanPage"));
+const PosCheckupPage = lazy(() => import("@/pages/PosCheckupPage"));
 const SystemHealthPage = lazy(() => import("@/pages/SystemHealthPage"));
 
 function PageLoading() {
@@ -124,6 +127,9 @@ function App() {
             <Route path="subscriptions" element={<ModuleGate moduleSlug={ROUTE_MODULES['/subscriptions']}><SubscriptionsPage /></ModuleGate>} />
             <Route path="business-control" element={<BusinessControlPage />} />
             <Route path="system-health" element={<SystemHealthPage />} />
+            <Route path="new-business" element={<NewBusinessWizard />} />
+            <Route path="change-plan" element={<ChangePlanPage />} />
+            <Route path="pos-checkup" element={<PosCheckupPage />} />
             <Route path="pos-admin/:resource" element={<POSAdminGate />} />
           </Route>
           {/* An unknown or mistyped address returns to the console instead of a blank page. */}

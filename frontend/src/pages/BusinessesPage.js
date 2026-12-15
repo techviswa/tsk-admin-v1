@@ -158,8 +158,8 @@ export default function BusinessesPage() {
           <h1 className="text-2xl font-heading font-semibold text-zinc-950 tracking-tight">Businesses</h1>
           <p className="text-sm text-zinc-500 mt-0.5">Every restaurant or shop using Taskoora, and how it's connected to the POS</p>
         </div>
-        <Button onClick={openCreate} className="bg-blue-600 hover:bg-blue-700 gap-2" data-testid="add-business-btn">
-          <Plus className="h-4 w-4" /> Add Business
+        <Button onClick={() => navigate('/new-business')} className="bg-blue-600 hover:bg-blue-700 gap-2" data-testid="add-business-btn">
+          <Plus className="h-4 w-4" /> Add a restaurant
         </Button>
       </div>
 
