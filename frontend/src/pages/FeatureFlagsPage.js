@@ -38,8 +38,8 @@ export default function FeatureFlagsPage() {
     return (
       <div className="text-center py-20" data-testid="feature-flags-page">
         <Building2 className="h-12 w-12 mx-auto text-zinc-300 mb-4" />
-        <h2 className="text-lg font-medium text-zinc-900 font-heading">Select a Business</h2>
-        <p className="text-sm text-zinc-500 mt-1">Choose a business to manage feature flags</p>
+        <h2 className="text-lg font-medium text-zinc-900 font-heading">Choose a business</h2>
+        <p className="text-sm text-zinc-500 mt-1">Pick one with the business switcher at the top of the page</p>
       </div>
     );
   }
@@ -83,8 +83,8 @@ export default function FeatureFlagsPage() {
     <div className="space-y-6" data-testid="feature-flags-page">
       <div className="flex items-center justify-between">
         <div>
-          <h1 className="text-2xl font-heading font-semibold text-zinc-950 tracking-tight">Feature Flags</h1>
-          <p className="text-sm text-zinc-500 mt-0.5">Toggle features for {selectedBusiness.name}</p>
+          <h1 className="text-2xl font-heading font-semibold text-zinc-950 tracking-tight">Feature flags</h1>
+          <p className="text-sm text-zinc-500 mt-0.5">Early-access and experimental switches for {selectedBusiness.name}. For plan features, use Features & limits.</p>
           <p className="text-xs text-amber-700 mt-1" data-testid="feature-flags-scope-notice">
             Flags here are notes for the Taskoora team; they do not change the POS. Use Modules and the business's
             plan to turn POS features on or off.

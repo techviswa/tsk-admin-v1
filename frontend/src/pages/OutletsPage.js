@@ -70,7 +70,7 @@ export default function OutletsPage() {
     return (
       <div className="text-center py-20" data-testid="outlets-page">
         <Building2 className="h-12 w-12 mx-auto text-zinc-300 mb-4" />
-        <h2 className="text-lg font-medium text-zinc-900 font-heading">Select a Business</h2>
+        <h2 className="text-lg font-medium text-zinc-900 font-heading">Choose a business</h2>
         <p className="text-sm text-zinc-500 mt-1">Choose a business from the top navigation to manage outlets</p>
       </div>
     );
@@ -176,7 +176,7 @@ export default function OutletsPage() {
                   {o.pos_sync_pending && <Badge variant="outline" className="mt-1">{o.pos_command_status === 'failed' ? 'Sync failed' : 'Waiting for POS'}</Badge>}
                   {versionMissing(o) && !o.pos_sync_pending && <p className="text-xs text-amber-700 mt-1">Refresh from POS before editing this older record.</p>}
                   {mappingMissing(o) && <p className="text-xs text-amber-700 mt-1">Source mapping needs review.</p>}
-                  {mappingMissing(o) && user?.role === 'platform_admin' && <Button disabled={setupRequired} variant="outline" size="sm" onClick={() => setReview(o)}>Review mapping</Button>}
+                  {mappingMissing(o) && user?.role === 'platform_admin' && <Button disabled={setupRequired} variant="outline" size="sm" onClick={() => setReview(o)}>Check POS link</Button>}
                   {o.pos_sync_error?.message && <p className="text-xs text-red-600 mt-1">{o.pos_sync_error.message}</p>}
                   {o.pos_sync_pending && o.pos_command_status === 'failed' && <Button variant="outline" size="sm" className="mt-1" onClick={async () => { try { await api.post(`/outlets/${o.id}/retry-pos`); fetchOutlets(); } catch (error) { if (activeBusiness.current === businessId) toast.error(formatApiError(error)); } }}>Retry sync</Button>}
                 </TableCell>
@@ -225,8 +225,8 @@ export default function OutletsPage() {
               <Select value={form.status} onValueChange={value => setForm({...form, status: value})}>
                 <SelectTrigger data-testid="outlet-status-select"><SelectValue /></SelectTrigger>
                 <SelectContent>
-                  <SelectItem value="active">active</SelectItem>
-                  <SelectItem value="inactive">inactive</SelectItem>
+                  <SelectItem value="active">Active</SelectItem>
+                  <SelectItem value="inactive">Inactive</SelectItem>
                 </SelectContent>
               </Select>
             </div>

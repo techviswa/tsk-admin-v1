@@ -713,7 +713,7 @@ export default function POSAdminPage() {
             <h1 className="text-2xl font-heading font-semibold text-zinc-950 tracking-tight">{config.title}</h1>
           </div>
           <p className="text-sm text-zinc-500 mt-1">
-            {selectedBusiness ? `${selectedBusiness.name} operations` : 'Platform-wide POS operations'}
+            {selectedBusiness ? `${selectedBusiness.name} · a read-only copy from the POS` : 'All businesses · a read-only copy from the POS'}
           </p>
           {data?.refresh_job && data.refresh_job.status !== 'synced' && (
             <p className="mt-1 text-xs text-amber-700">
@@ -735,7 +735,7 @@ export default function POSAdminPage() {
       </div>
 
       {loadError && <p role="alert" className="rounded border border-red-200 bg-red-50 p-3 text-sm text-red-700">Records could not refresh: {loadError}{hasSnapshot ? '. Showing the last loaded records.' : ''}</p>}
-      {connected && <p className="text-sm text-zinc-500">Create and change operational records in POS. This page shows synchronized records.</p>}
+      {connected && <p className="text-sm text-zinc-500">Make changes in the POS app; this page shows what the POS has sent.</p>}
       {!hasSnapshot && <p role="status" className="text-sm text-zinc-500">{loading ? 'Loading records and totals…' : 'Record totals are unavailable.'}</p>}
       <div className={`${hasSnapshot ? 'grid' : 'hidden'} grid-cols-1 md:grid-cols-3 gap-4`}>
         <Card className="shadow-sm border-zinc-200"><CardContent className="p-5"><p className="text-[11px] font-semibold uppercase tracking-widest text-zinc-400">Total Records</p><p className="text-2xl font-semibold text-zinc-900 mt-1">{data.summary?.total || 0}</p></CardContent></Card>

@@ -106,9 +106,9 @@ export default function ControlCenterPage() {
     <div className="space-y-6" data-testid="control-center-page">
       <div className="flex flex-col gap-3 lg:flex-row lg:items-end lg:justify-between">
         <div>
-          <h1 className="text-2xl font-heading font-semibold text-zinc-950 tracking-tight">SaaS + POS Control Center</h1>
+          <h1 className="text-2xl font-heading font-semibold text-zinc-950 tracking-tight">Control Center</h1>
           <p className="text-sm text-zinc-500 mt-1">
-            {selectedBusiness ? `${selectedBusiness.name} control surface` : 'Platform-wide control surface for SaaS and POS operations'}
+            {selectedBusiness ? `Every area of ${selectedBusiness.name} in one place, with record counts` : 'Every area of Taskoora in one place: subscriptions, revenue and POS data'}
           </p>
         </div>
         <Button variant="outline" size="sm" onClick={fetchOverview} disabled={loading} className="gap-1.5 self-start lg:self-auto">
@@ -140,7 +140,7 @@ export default function ControlCenterPage() {
       <div className="grid grid-cols-1 xl:grid-cols-2 gap-5">
         <Card className="shadow-sm border-zinc-200">
           <CardHeader className="px-5 py-4 border-b border-zinc-100">
-            <CardTitle className="text-base font-medium text-zinc-900">SaaS-Side Control</CardTitle>
+            <CardTitle className="text-base font-medium text-zinc-900">Taskoora account</CardTitle>
           </CardHeader>
           <CardContent className="p-4 grid grid-cols-1 md:grid-cols-2 gap-3">
             {(data?.saas_modules || []).map(module => {
@@ -152,7 +152,7 @@ export default function ControlCenterPage() {
 
         <Card className="shadow-sm border-zinc-200">
           <CardHeader className="px-5 py-4 border-b border-zinc-100">
-            <CardTitle className="text-base font-medium text-zinc-900">POS-Side Control</CardTitle>
+            <CardTitle className="text-base font-medium text-zinc-900">POS areas</CardTitle>
           </CardHeader>
           <CardContent className="p-4 grid grid-cols-1 md:grid-cols-2 gap-3">
             {(data?.pos_modules || []).map(module => {
@@ -165,7 +165,7 @@ export default function ControlCenterPage() {
 
       <Card className="shadow-sm border-zinc-200">
         <CardHeader className="px-5 py-4 border-b border-zinc-100 flex flex-row items-center justify-between">
-          <CardTitle className="text-base font-medium text-zinc-900">Recent Control Activity</CardTitle>
+          <CardTitle className="text-base font-medium text-zinc-900">Recent activity</CardTitle>
           <Badge variant="outline" className="text-[11px]">{data?.scope || 'platform'}</Badge>
         </CardHeader>
         <CardContent className="p-0">

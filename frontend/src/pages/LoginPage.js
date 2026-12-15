@@ -85,7 +85,7 @@ export default function LoginPage() {
             <Store className="h-7 w-7 text-white" />
           </div>
           <h1 className="text-3xl font-heading font-semibold text-zinc-950 tracking-tight">AdminCore</h1>
-          <p className="text-sm text-zinc-500 mt-1">Multi-tenant business administration</p>
+          <p className="text-sm text-zinc-500 mt-1">Taskoora admin: manage every business, plan and POS</p>
         </div>
 
         <Card className="shadow-sm border-zinc-200">

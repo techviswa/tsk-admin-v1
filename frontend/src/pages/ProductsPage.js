@@ -141,8 +141,8 @@ export default function ProductsPage() {
     <div className="space-y-6" data-testid="products-page">
       <div className="flex items-center justify-between">
         <div>
-          <h1 className="text-2xl font-heading font-semibold text-zinc-950 tracking-tight">Products</h1>
-          <p className="text-sm text-zinc-500 mt-0.5">Catalog items for {selectedBusiness.name}</p>
+          <h1 className="text-2xl font-heading font-semibold text-zinc-950 tracking-tight">Menu items</h1>
+          <p className="text-sm text-zinc-500 mt-0.5">Everything {selectedBusiness.name} sells, as set up in the POS</p>
         </div>
         <div className="flex flex-wrap gap-2"><Button disabled={selectedBusiness.pos_connection_state === 'setup_required'} variant="outline" onClick={async () => { try { await api.post('/pos-bridge/queue/products', null, { params: { business_id: selectedBusiness.id } }); fetchProducts(); } catch (error) { toast.error(formatApiError(error)); } }}>Refresh from POS</Button><Button disabled={selectedBusiness.pos_connection_state === 'setup_required'} onClick={openCreate} className="bg-blue-600 hover:bg-blue-700 gap-2" data-testid="add-product-btn">
           <Plus className="h-4 w-4" /> Add Product
@@ -213,7 +213,7 @@ export default function ProductsPage() {
             </div>
             {editing?.pos_metadata && <section className="space-y-3 rounded border bg-zinc-50 p-4">
               <h3 className="font-semibold">POS menu details</h3>
-              <p className="text-xs text-zinc-500">Synchronized from POS. Manage menu choices, recipes, allergens and channel settings in POS.</p>
+              <p className="text-xs text-zinc-500">Copied from the POS. Change choices, recipes, allergens and online-channel settings in the POS app.</p>
               <dl className="space-y-3">{['description', 'dietary_type', 'image_url', 'variation_options', 'addon_options', 'modifier_groups', 'combo_components', 'removal_options', 'recipe_lines', 'channel_settings', 'outlet_overrides'].filter(key => editing.pos_metadata[key] !== undefined).map(key => <div key={key}><dt className="text-xs font-semibold uppercase text-zinc-500">{key.replace(/_/g, ' ')}</dt><dd className="mt-1 break-words text-sm">{displayValue(editing.pos_metadata[key])}</dd></div>)}</dl>
             </section>}
             <Button type="submit" className="w-full bg-blue-600 hover:bg-blue-700" data-testid="product-submit-btn">{editing ? 'Update Product' : 'Create Product'}</Button>

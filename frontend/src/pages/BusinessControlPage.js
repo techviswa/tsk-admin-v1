@@ -203,8 +203,8 @@ export default function BusinessControlPage() {
     <div className="space-y-6" data-testid="business-control-page">
       <div className="flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
         <div>
-          <h1 className="text-2xl font-heading font-semibold text-zinc-950 tracking-tight">Business Control</h1>
-          <p className="text-sm text-zinc-500 mt-0.5">Features, limits and add-ons each business gets in the POS, and whether the POS has applied them</p>
+          <h1 className="text-2xl font-heading font-semibold text-zinc-950 tracking-tight">Features & limits</h1>
+          <p className="text-sm text-zinc-500 mt-0.5">Choose what each business can use in the POS (features, limits, add-ons) and check the POS has applied it</p>
         </div>
         <div className="flex items-center gap-2">
           <Select value={businessId} onValueChange={setBusinessId}>

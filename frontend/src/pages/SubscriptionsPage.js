@@ -12,6 +12,7 @@ import { Card, CardContent } from '@/components/ui/card';
 import { Progress } from '@/components/ui/progress';
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
 import { useBusiness } from '@/components/layout/DashboardLayout';
+import { subscriptionStatusLabel } from '@/lib/wording';
 import { useAuth } from '@/contexts/AuthContext';
 import { hasPlatformPermission } from '@/lib/permissions';
 import { Receipt, MoreHorizontal, ArrowUpDown, XCircle, PlayCircle, PauseCircle, MapPin, Users, Blocks, Plug, Building2, CalendarDays, Link2, IndianRupee } from 'lucide-react';
@@ -108,7 +109,7 @@ export default function SubscriptionsPage() {
       const { data } = await api.get(`/businesses/${bizId}/entitlements`);
       setEntitlements(data);
       setDetailBizId(bizId);
-    } catch { toast.error('Failed to load entitlements'); }
+    } catch { toast.error('Could not load what this business can use'); }
   };
 
   const handleUpdate = async (e) => {
@@ -166,7 +167,7 @@ export default function SubscriptionsPage() {
     <div className="space-y-6" data-testid="subscriptions-page">
       <div>
         <h1 className="text-2xl font-heading font-semibold text-zinc-950 tracking-tight">Subscriptions</h1>
-        <p className="text-sm text-zinc-500 mt-0.5">Manage business plan assignments, billing cycles, and entitlements</p>
+        <p className="text-sm text-zinc-500 mt-0.5">Which plan each business is on, when it renews, trials, and what it is using</p>
       </div>
 
       {lifecycle && (
@@ -195,7 +196,7 @@ export default function SubscriptionsPage() {
                   Usage & Entitlements: {subscriptions.find(s => s.business_id === detailBizId)?.business_name}
                 </h3>
                 <div className="flex items-center gap-2 mt-1">
-                  <Badge className={`text-[10px] ${STATUS_COLORS[entitlements.subscription?.status] || ''}`}>{entitlements.subscription?.status}</Badge>
+                  <Badge className={`text-[10px] ${STATUS_COLORS[entitlements.subscription?.status] || ''}`}>{subscriptionStatusLabel(entitlements.subscription?.status)}</Badge>
                   <span className="text-xs text-zinc-500">{entitlements.plan?.name} plan</span>
                   {entitlements.subscription?.trial_end && (
                     <span className="text-xs text-zinc-400 flex items-center gap-1"><CalendarDays className="h-3 w-3" />Trial ends {new Date(entitlements.subscription.trial_end).toLocaleDateString()}</span>
@@ -265,8 +266,8 @@ export default function SubscriptionsPage() {
               <TableHead className="text-[11px] font-semibold uppercase tracking-widest text-zinc-500">Business</TableHead>
               <TableHead className="text-[11px] font-semibold uppercase tracking-widest text-zinc-500">Plan</TableHead>
               <TableHead className="text-[11px] font-semibold uppercase tracking-widest text-zinc-500">Status</TableHead>
-              <TableHead className="text-[11px] font-semibold uppercase tracking-widest text-zinc-500">Cycle</TableHead>
-              <TableHead className="text-[11px] font-semibold uppercase tracking-widest text-zinc-500">Period End</TableHead>
+              <TableHead className="text-[11px] font-semibold uppercase tracking-widest text-zinc-500">Billing</TableHead>
+              <TableHead className="text-[11px] font-semibold uppercase tracking-widest text-zinc-500">Renews / ends</TableHead>
               <TableHead className="text-[11px] font-semibold uppercase tracking-widest text-zinc-500">Price</TableHead>
               <TableHead className="w-10" />
             </TableRow>
@@ -281,7 +282,7 @@ export default function SubscriptionsPage() {
                 <TableCell className="font-medium text-zinc-900 py-3">{sub.business_name}</TableCell>
                 <TableCell className="py-3"><Badge variant="outline" className="text-[11px]">{sub.plan_name}</Badge></TableCell>
                 <TableCell className="py-3">
-                  <Badge className={`text-[11px] ${STATUS_COLORS[sub.status] || 'bg-zinc-100'}`}>{sub.status}</Badge>
+                  <Badge className={`text-[11px] ${STATUS_COLORS[sub.status] || 'bg-zinc-100'}`}>{subscriptionStatusLabel(sub.status)}</Badge>
                   {sub.billing_provider === 'razorpay' && sub.billing_provider_id && <Badge variant="outline" className="text-[10px] ml-1">auto-pay{sub.cancel_at_period_end ? ' ending' : ''}</Badge>}
                   {sub.pending_checkout && <Badge variant="outline" className="text-[10px] ml-1">payment started</Badge>}
                 </TableCell>
@@ -313,7 +314,7 @@ export default function SubscriptionsPage() {
       {/* Edit Subscription Sheet */}
       <Sheet open={sheetOpen} onOpenChange={setSheetOpen}>
         <SheetContent className="sm:max-w-md">
-          <SheetHeader><SheetTitle className="font-heading">Update Subscription</SheetTitle></SheetHeader>
+          <SheetHeader><SheetTitle className="font-heading">Save changes</SheetTitle></SheetHeader>
           <form onSubmit={handleUpdate} className="space-y-5 mt-6">
             <div className="p-3 bg-zinc-50 rounded-md text-sm">
               <span className="text-zinc-500">Business: </span>
@@ -331,7 +332,7 @@ export default function SubscriptionsPage() {
               </Select>
             </div>
             <div className="space-y-2">
-              <Label>Billing Cycle</Label>
+              <Label>Billing</Label>
               <Select value={form.billing_cycle} onValueChange={v => setForm({...form, billing_cycle: v})}>
                 <SelectTrigger data-testid="sub-cycle-select"><SelectValue /></SelectTrigger>
                 <SelectContent>
@@ -346,12 +347,12 @@ export default function SubscriptionsPage() {
                 <SelectTrigger data-testid="sub-status-select"><SelectValue /></SelectTrigger>
                 <SelectContent>
                   {['active', 'trial', 'suspended', 'expired', 'cancelled'].map(s => (
-                    <SelectItem key={s} value={s} className="capitalize">{s}</SelectItem>
+                    <SelectItem key={s} value={s}>{subscriptionStatusLabel(s)}</SelectItem>
                   ))}
                 </SelectContent>
               </Select>
             </div>
-            <Button type="submit" className="w-full bg-blue-600 hover:bg-blue-700" data-testid="sub-submit-btn">Update Subscription</Button>
+            <Button type="submit" className="w-full bg-blue-600 hover:bg-blue-700" data-testid="sub-submit-btn">Save changes</Button>
           </form>
         </SheetContent>
       </Sheet>
