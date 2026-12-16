@@ -74,15 +74,32 @@ If the POS does not offer an area (it isn't in its `capabilities.exports` list),
 
 ```
 backend/                 AdminCore API (Python)
-  server.py              App, all HTTP routes, startup — see section 4 (being split up, see section 8)
+  server.py              Entry point (`uvicorn server:app`): builds the app, mounts every router, starts the
+                         background workers; still holds the POS-linked areas (see section 4)
+  core/                  Shared foundations (no routes here)
+    config.py            Settings from the environment (.env locally, Render dashboard in production)
+    database.py          The MongoDB connection
+    security.py          Passwords, tokens, cookies, the signed-in user, access checks
+    audit.py             The activity log
+    catalog.py           What Taskoora sells: modules, plan feature lists, default plans, add-ons
+    entitlements.py      Which features/limits a business has (plan + add-ons + overrides)
+    pos_read_scope.py    Which POS records a signed-in user may read
+    models.py            Request/response shapes
+    naming.py            Short codes and URL-friendly names
+  routes/                One file per area of the API (each mounted under /api)
+    auth.py              Sign in/out, refresh, two-step login       /api/auth
+    clients.py           Owner contacts                              /api/clients
+    dashboard.py         Home page: stats, sales trend, attention    /api/dashboard
+    plans.py             Plans and prices                            /api/plans
+    qr_codes.py, modules.py, settings.py, feature_flags.py, audit_logs.py, integrations.py, control_center.py
   pos_*.py               POS bridge helpers: sync worker, reconciliation, entitlements, exports, commands
-  platform_rbac.py       Who on the Taskoora team may do what (permissions)
+  platform_rbac.py       Who on the Taskoora team may do what (roles and permissions)
   auth_guard.py, mfa.py  Sign-in protection and two-step login
   saas_billing.py        Razorpay payments for subscriptions
   subscription_lifecycle.py  Trials ending, payment overdue, suspension
   production_config.py   Refuses to start in production with missing/weak settings
   report_pdf.py          PDF report exports
-  test_*.py              Automatic tests (one file per area)
+  test_*.py              Automatic tests (one file per area); testing_support.py = shared test helpers
 frontend/src/            AdminCore console (React)
   App.js                 Page routes
   pages/                 One file per screen
@@ -101,23 +118,25 @@ tests/                   Cross-project checks (AdminCore + POS together), run by
 
 ## 4. Inside `server.py`
 
-The file is divided into labelled sections (search for the `====` banners). In order:
+After the first split (December 2026) `server.py` is about 5,400 lines. It still holds the areas that are tightly
+linked to the POS, in labelled sections (search for the `====` banners):
 
 | Section | Route prefix | What it does |
 | --- | --- | --- |
-| Configuration, database, logging | — | Reads settings, connects to MongoDB |
-| Auth utilities, audit helper, models | — | Tokens, permission checks, `create_audit_log`, request/response shapes |
-| Auth routes | `/api/auth` | Sign in/out, refresh, two-step login |
-| Client, business, outlet routes | `/api/clients`, `/api/businesses`, `/api/outlets` | Taskoora customers and their restaurants |
-| Product, QR code, module routes | `/api/products`, `/api/qr-codes`, `/api/modules` | Menu items, QR codes, module switches |
-| User, settings, feature flag, audit, integration routes | `/api/users` … `/api/integrations` | Team members, settings, activity log |
-| Dashboard routes | `/api/dashboard` | Home page: stats, sales trend, "needs attention" |
-| Plan, subscription, billing routes | `/api/plans`, `/api/subscriptions`, `/api/billing` | Pricing, plan changes, previews, Razorpay |
+| POS request plumbing | (none) | Talking to the POS: rate limits, retries, provisioning new businesses |
+| Business, outlet, product routes | `/api/businesses`, `/api/outlets`, `/api/products` | Restaurants, branches, menu items (pushed to the POS) |
+| User routes | `/api/users` | Team members and owner logins (pushed to the POS) |
+| Subscription and billing routes | `/api/subscriptions`, `/api/billing` | Plan changes, previews, Razorpay; pushes plans to the POS |
 | POS admin operations | `/api/pos-admin` | Read-only POS data screens (sales, stock, staff…) |
-| Control center | `/api/control-center` | Business control overview |
 | POS project bridge | `/api/pos-bridge` | Sync jobs, imports, POS notifications (largest section) |
-| Register routers, seed data, startup | — | Default plans/modules, database indexes, background workers |
-| Request hygiene | — | Forgery (CSRF) check, request size limit, security headers, request IDs, error handling |
+| Register routers, seed data, startup | (none) | Mounts every router, default plans/modules, indexes, background workers |
+| Request hygiene, CORS | (none) | Forgery (CSRF) check, request size limit, security headers, allowed websites |
+
+**Import rules:** `core/` never imports from `routes/` or `server.py`; `routes/` imports only from `core/` and the
+helper modules; `server.py` imports from both. Imports only go one way, so there are no cycles.
+
+**Tests:** use `patch_shared("db", fake)` from `testing_support.py` instead of `patch.object(server, "db", fake)`.
+It swaps the name in `server.py` and in every split module that shares it, so one fake replaces it everywhere.
 
 ## 5. Background workers
 
@@ -149,13 +168,14 @@ Started at boot (the `STARTUP` section of `server.py`). All are safe to restart;
 
 | I want to… | Change |
 | --- | --- |
+| Add an API area | New file in `backend/routes/` + `include_router` in `server.py` |
 | Add a page to the menu | `frontend/src/lib/navigation.js` + a route in `App.js` |
-| Change what a plan includes | `SEED_PLANS` / `*_FEATURES` in `server.py` (synced into the database at startup) |
+| Change what a plan includes | `SEED_PLANS` / `*_FEATURES` in `backend/core/catalog.py` (synced into the database at startup) |
 | Map an AdminCore feature to a POS feature | `backend/pos_entitlements.py` |
 | Show a new POS area | `backend/pos_operations.py` + `frontend/src/lib/posOperations.js` (and the POS must export it) |
 | Change a status word or label | `frontend/src/lib/wording.js` |
-| Change who may do what | `backend/platform_rbac.py` |
-| Change what "needs attention" shows | `/dashboard/attention` in `server.py` |
+| Change who may do what | `backend/platform_rbac.py` (roles) and `backend/core/security.py` (checks) |
+| Change what "needs attention" shows | `backend/routes/dashboard.py` |
 | Anything inside the POS app itself | **Not here** — the POS repo. Write the request down for the POS team. |
 
 ## 8. House rules
@@ -164,6 +184,6 @@ Started at boot (the `STARTUP` section of `server.py`). All are safe to restart;
   Pushing to `master` deploys to production, so work on a branch and merge when green.
 - Secrets live only in the Render / Vercel dashboards and the private secrets file — never in code or chat.
 - Never put test data in a real business. Use test fixtures, or a business clearly named "TEST".
-- `server.py` uses Windows (CRLF) line endings; keep them.
-- **Planned clean-up:** `server.py` (≈7,100 lines) will be split into one file per section of the table in
-  section 4, with no change in behaviour. Update this map when that lands.
+- Backend Python files (`server.py`, `core/`, `routes/`) use Windows (CRLF) line endings; keep them.
+- **Next clean-up:** move the POS-linked areas in section 4 out of `server.py` the same way (POS plumbing to
+  `core/pos_client.py`, then one `routes/` file per area). Update this map when that lands.

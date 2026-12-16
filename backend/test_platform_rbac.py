@@ -4,9 +4,15 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
 
 import platform_rbac as rbac
+from testing_support import patch_shared
 
 with patch.dict(os.environ, {"MONGO_URL": "mongodb://127.0.0.1:27017", "DB_NAME": "admincore_rbac_tests"}):
     import server
+import routes.plans
+import routes.integrations
+import routes.feature_flags
+import routes.audit_logs
+import core.models
 
 
 def user(role, uid="u1", business_ids=None):
@@ -55,7 +61,7 @@ class PermissionMatrixTests(unittest.TestCase):
 
 class RouteEnforcementTests(unittest.IsolatedAsyncioTestCase):
     def as_user(self, actor):
-        return patch.object(server, "get_current_user", new_callable=AsyncMock, return_value=actor)
+        return patch_shared("get_current_user", new_callable=AsyncMock, return_value=actor)
 
     async def assert_forbidden(self, coro):
         with self.assertRaises(server.HTTPException) as raised:
@@ -72,19 +78,19 @@ class RouteEnforcementTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_owner_cannot_change_own_plan(self):
         owner = user("business_owner", business_ids=["b1"])
-        with self.as_user(owner), patch.object(server, "db", self.business_db()):
+        with self.as_user(owner), patch_shared("db", self.business_db()):
             await self.assert_forbidden(server.update_business("b1", server.BusinessUpdate(plan="enterprise"), REQUEST))
 
     async def test_owner_cannot_change_business_status(self):
         owner = user("business_owner", business_ids=["b1"])
-        with self.as_user(owner), patch.object(server, "db", self.business_db()):
+        with self.as_user(owner), patch_shared("db", self.business_db()):
             await self.assert_forbidden(server.update_business("b1", server.BusinessUpdate(status="suspended", reason="x" * 10), REQUEST))
             await self.assert_forbidden(server.update_business("b1", server.BusinessUpdate(status="inactive"), REQUEST))
 
     async def test_owner_can_edit_name_and_echoed_plan_is_ignored(self):
         owner = user("business_owner", business_ids=["b1"])
         fake = self.business_db()
-        with self.as_user(owner), patch.object(server, "db", fake):
+        with self.as_user(owner), patch_shared("db", fake):
             await server.update_business("b1", server.BusinessUpdate(name="New", plan="starter", status="active"), REQUEST)
         update = fake.businesses.update_one.await_args.args[1]["$set"]
         self.assertEqual(update["name"], "New")
@@ -94,8 +100,8 @@ class RouteEnforcementTests(unittest.IsolatedAsyncioTestCase):
     async def test_suspension_needs_reason_and_is_pushed_before_saving(self):
         ops = user("platform_operations", "ops")
         fake = self.business_db()
-        with self.as_user(ops), patch.object(server, "db", fake), \
-             patch.object(server, "push_business_lifecycle_to_pos", new_callable=AsyncMock) as push:
+        with self.as_user(ops), patch_shared("db", fake), \
+             patch_shared("push_business_lifecycle_to_pos", new_callable=AsyncMock) as push:
             with self.assertRaises(server.HTTPException) as raised:
                 await server.update_business("b1", server.BusinessUpdate(status="suspended"), REQUEST)
             self.assertEqual(raised.exception.status_code, 400)
@@ -112,8 +118,8 @@ class RouteEnforcementTests(unittest.IsolatedAsyncioTestCase):
         admin = user("platform_admin", "root")
         fake = self.business_db()
         boom = server.HTTPException(status_code=502, detail="pos down")
-        with self.as_user(admin), patch.object(server, "db", fake), \
-             patch.object(server, "push_business_lifecycle_to_pos", new_callable=AsyncMock, side_effect=boom):
+        with self.as_user(admin), patch_shared("db", fake), \
+             patch_shared("push_business_lifecycle_to_pos", new_callable=AsyncMock, side_effect=boom):
             with self.assertRaises(server.HTTPException):
                 await server.update_business("b1", server.BusinessUpdate(status="suspended", reason="fraud review"), REQUEST)
         fake.businesses.update_one.assert_not_awaited()
@@ -126,7 +132,7 @@ class RouteEnforcementTests(unittest.IsolatedAsyncioTestCase):
             await self.assert_forbidden(server.create_business(server.BusinessCreate(name="X", type="cafe"), REQUEST))
 
     async def test_auditor_cannot_edit_business(self):
-        with self.as_user(user("platform_auditor")), patch.object(server, "db", self.business_db()):
+        with self.as_user(user("platform_auditor")), patch_shared("db", self.business_db()):
             await self.assert_forbidden(server.update_business("b1", server.BusinessUpdate(name="x"), REQUEST))
 
     async def test_business_owner_cannot_create_or_edit_subscriptions(self):
@@ -139,14 +145,14 @@ class RouteEnforcementTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_only_super_admin_can_delete_plans(self):
         with self.as_user(user("platform_finance")):
-            await self.assert_forbidden(server.delete_plan("p1", REQUEST))
+            await self.assert_forbidden(routes.plans.delete_plan("p1", REQUEST))
 
     async def test_overrides_require_permission_and_reason(self):
         data = server.EntitlementOverrideCreate(business_id="b1", feature_code="qr.dynamic", enabled=True, reason="")
         with self.as_user(user("business_owner", business_ids=["b1"])):
             await self.assert_forbidden(server.upsert_entitlement_override(data, REQUEST))
         fake = self.business_db(business_entitlement_overrides=SimpleNamespace(find_one=AsyncMock(return_value=None), update_one=AsyncMock()))
-        with self.as_user(user("platform_finance", "fin")), patch.object(server, "db", fake):
+        with self.as_user(user("platform_finance", "fin")), patch_shared("db", fake):
             with self.assertRaises(server.HTTPException) as raised:
                 await server.upsert_entitlement_override(data, REQUEST)
         self.assertEqual(raised.exception.status_code, 400)
@@ -155,11 +161,11 @@ class RouteEnforcementTests(unittest.IsolatedAsyncioTestCase):
     async def test_staff_cannot_delete_feature_flags_integrations_or_outlets(self):
         staff = user("staff", business_ids=["b1"])
         with self.as_user(staff):
-            await self.assert_forbidden(server.delete_feature_flag("f1", REQUEST))
-            await self.assert_forbidden(server.update_feature_flag("f1", server.FeatureFlagUpdate(enabled=False), REQUEST))
-            await self.assert_forbidden(server.delete_integration("i1", REQUEST))
+            await self.assert_forbidden(routes.feature_flags.delete_feature_flag("f1", REQUEST))
+            await self.assert_forbidden(routes.feature_flags.update_feature_flag("f1", core.models.FeatureFlagUpdate(enabled=False), REQUEST))
+            await self.assert_forbidden(routes.integrations.delete_integration("i1", REQUEST))
         fake = SimpleNamespace(outlets=SimpleNamespace(find_one=AsyncMock(return_value={"id": "o1", "business_id": "b1"})))
-        with self.as_user(staff), patch.object(server, "db", fake):
+        with self.as_user(staff), patch_shared("db", fake):
             await self.assert_forbidden(server.delete_outlet("o1", REQUEST))
 
     async def test_staff_cannot_mutate_pos_admin_records(self):
@@ -172,7 +178,7 @@ class RouteEnforcementTests(unittest.IsolatedAsyncioTestCase):
         manager = user("manager", business_ids=["b1"])
         data = server.UserCreate(email="new@x.com", password="longenough1", name="N", role="business_owner", business_ids=["b1"])
         fake = self.business_db(users=SimpleNamespace(find_one=AsyncMock(return_value=None), insert_one=AsyncMock()))
-        with self.as_user(manager), patch.object(server, "db", fake):
+        with self.as_user(manager), patch_shared("db", fake):
             await self.assert_forbidden(server.create_user(data, REQUEST, server.Response()))
         fake.users.insert_one.assert_not_awaited()
 
@@ -180,7 +186,7 @@ class RouteEnforcementTests(unittest.IsolatedAsyncioTestCase):
         owner = user("business_owner", business_ids=["b1"])
         data = server.UserCreate(email="new@x.com", password="longenough1", name="N", role="platform_admin", business_ids=[])
         fake = SimpleNamespace(users=SimpleNamespace(find_one=AsyncMock(return_value=None), insert_one=AsyncMock()))
-        with self.as_user(owner), patch.object(server, "db", fake):
+        with self.as_user(owner), patch_shared("db", fake):
             await self.assert_forbidden(server.create_user(data, REQUEST, server.Response()))
 
     async def test_cannot_delete_self_or_last_platform_admin(self):
@@ -190,7 +196,7 @@ class RouteEnforcementTests(unittest.IsolatedAsyncioTestCase):
             count_documents=AsyncMock(return_value=0),
             delete_one=AsyncMock(),
         )
-        with self.as_user(admin), patch.object(server, "db", SimpleNamespace(users=users)):
+        with self.as_user(admin), patch_shared("db", SimpleNamespace(users=users)):
             with self.assertRaises(server.HTTPException) as own:
                 await server.delete_user("root", REQUEST)
             with self.assertRaises(server.HTTPException) as last:
@@ -201,11 +207,11 @@ class RouteEnforcementTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_audit_log_listing_needs_audit_permission(self):
         with self.as_user(user("business_owner", business_ids=["b1"])):
-            await self.assert_forbidden(server.list_all_audit_logs(REQUEST, 50, 0))
+            await self.assert_forbidden(routes.audit_logs.list_all_audit_logs(REQUEST, 50, 0))
 
     async def test_suspended_business_locks_out_its_members_but_not_platform_staff(self):
         fake = SimpleNamespace(businesses=SimpleNamespace(find_one=AsyncMock(return_value={"id": "b1", "status": "suspended"})))
-        with patch.object(server, "db", fake):
+        with patch_shared("db", fake):
             with self.assertRaises(server.HTTPException) as raised:
                 await server.validate_business_access(user("manager", business_ids=["b1"]), "b1")
             self.assertEqual(raised.exception.status_code, 403)
@@ -215,7 +221,7 @@ class RouteEnforcementTests(unittest.IsolatedAsyncioTestCase):
 
 class BusinessCountLimitTests(unittest.IsolatedAsyncioTestCase):
     async def check(self, actor, allowances):
-        with patch.object(server, "get_limit", new_callable=AsyncMock, side_effect=lambda bid, code: allowances[bid]):
+        with patch_shared("get_limit", new_callable=AsyncMock, side_effect=lambda bid, code: allowances[bid]):
             await server.enforce_business_count_limit(actor)
 
     async def test_first_business_is_always_allowed(self):
@@ -252,15 +258,15 @@ class ProductionBootstrapTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_production_refuses_default_admin_password_and_seeds_no_demo_data(self):
         fake = self.fake_db()
-        with patch.dict(os.environ, {"ADMIN_PASSWORD": ""}), patch.object(server, "db", fake), \
-             patch.object(server, "PRODUCTION_CONFIG_STATUS", {"production": True}):
+        with patch.dict(os.environ, {"ADMIN_PASSWORD": ""}), patch_shared("db", fake), \
+             patch_shared("PRODUCTION_CONFIG_STATUS", {"production": True}):
             await server.seed_data()
         fake.users.insert_one.assert_not_awaited()
 
     async def test_production_bootstrap_creates_only_admin_and_reference_data(self):
         fake = self.fake_db()
         with patch.dict(os.environ, {"ADMIN_PASSWORD": "a-Strong-passphrase-42", "ADMIN_EMAIL": "root@taskoora.test"}), \
-             patch.object(server, "db", fake), patch.object(server, "PRODUCTION_CONFIG_STATUS", {"production": True}):
+             patch_shared("db", fake), patch_shared("PRODUCTION_CONFIG_STATUS", {"production": True}):
             await server.seed_data()
         self.assertEqual(fake.users.insert_one.await_count, 1)
         self.assertEqual(fake.users.insert_one.await_args.args[0]["role"], "platform_admin")
@@ -269,15 +275,15 @@ class ProductionBootstrapTests(unittest.IsolatedAsyncioTestCase):
     async def test_existing_admin_password_is_not_reset_to_the_default(self):
         fake = self.fake_db()
         fake.users.find_one = AsyncMock(return_value={"email": "admin@admin.com", "password_hash": server.hash_password("rotated-Password-1")})
-        with patch.dict(os.environ, {"ADMIN_PASSWORD": ""}), patch.object(server, "db", fake), \
-             patch.object(server, "PRODUCTION_CONFIG_STATUS", {"production": True}):
+        with patch.dict(os.environ, {"ADMIN_PASSWORD": ""}), patch_shared("db", fake), \
+             patch_shared("PRODUCTION_CONFIG_STATUS", {"production": True}):
             await server.seed_data()
         fake.users.update_one.assert_not_awaited()
 
     async def test_restart_preserves_changed_admin_password_when_bootstrap_secret_remains(self):
         fake = self.fake_db()
         fake.users.find_one = AsyncMock(return_value={"email": "admin@admin.com", "password_hash": server.hash_password("new-user-chosen-password")})
-        with patch.dict(os.environ, {"ADMIN_PASSWORD": "old-bootstrap-password"}), patch.object(server, "db", fake):
+        with patch.dict(os.environ, {"ADMIN_PASSWORD": "old-bootstrap-password"}), patch_shared("db", fake):
             await server.seed_data()
         fake.users.update_one.assert_not_awaited()
 

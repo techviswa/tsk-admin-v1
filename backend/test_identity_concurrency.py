@@ -6,9 +6,11 @@ from unittest.mock import patch
 from fastapi import Response
 from starlette.requests import Request
 from motor.motor_asyncio import AsyncIOMotorClient
+from testing_support import patch_shared
 
 with patch.dict(os.environ, {'MONGO_URL': 'mongodb://127.0.0.1:27017', 'DB_NAME': 'identity_unit'}):
     import server
+import core.security
 
 
 @unittest.skipUnless(os.environ.get('RUN_PROJECTION_DB_TESTS') == '1', 'Isolated MongoDB acceptance enabled explicitly')
@@ -21,10 +23,10 @@ class IdentityConcurrencyTests(unittest.IsolatedAsyncioTestCase):
             await db.users.insert_many([{'id': identity, 'email': identity + '@example.test', 'name': identity,
                 'role': 'platform_admin', 'status': 'active', 'business_ids': []} for identity in ['a', 'b']])
             def request(identity):
-                token = server.create_access_token(identity, identity + '@example.test', 0)
+                token = core.security.create_access_token(identity, identity + '@example.test', 0)
                 return Request({'type': 'http', 'method': 'PUT', 'path': '/api/users',
                     'headers': [(b'authorization', ('Bearer ' + token).encode())]})
-            with patch.object(server, 'db', db):
+            with patch_shared('db', db):
                 outcomes = await asyncio.gather(
                     server.update_user('a', server.UserUpdate(status='inactive'), request('b'), Response()),
                     server.update_user('b', server.UserUpdate(status='inactive'), request('a'), Response()),

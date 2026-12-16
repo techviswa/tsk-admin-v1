@@ -7,6 +7,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 from fastapi import HTTPException
 from pos_product_commands import ProductCommands
 from test_pos_product_commands import lease
+from testing_support import patch_shared, patch_shared_multiple
 
 with patch.dict(os.environ, {"MONGO_URL": "mongodb://127.0.0.1:27017", "DB_NAME": "outlet_tests"}):
     import server
@@ -22,7 +23,7 @@ class OutletSyncTests(unittest.IsolatedAsyncioTestCase):
             cursor.to_list = AsyncMock(return_value=[])
             outlets = SimpleNamespace(find=MagicMock(return_value=cursor), count_documents=AsyncMock(return_value=0))
             response = Response()
-            with patch.multiple(server, db=SimpleNamespace(outlets=outlets),
+            with patch_shared_multiple(db=SimpleNamespace(outlets=outlets),
                                 get_current_user=AsyncMock(return_value={'role': 'platform_admin'}),
                                 validate_business_access=AsyncMock(), require_business_module_enabled=AsyncMock(),
                                 is_pos_connected_business=AsyncMock(return_value=False)):
@@ -39,7 +40,7 @@ class OutletSyncTests(unittest.IsolatedAsyncioTestCase):
                 outlet = {"id": "o", "business_id": "b", "pos_external_id": "source", "pos_metadata": {"updated_at": "version-1"}, "name": "Original", "status": "active"}
                 outlets = SimpleNamespace(find_one=AsyncMock(return_value=outlet), update_one=AsyncMock(), delete_one=AsyncMock())
                 queue = AsyncMock(return_value={**outlet, "pos_sync_pending": True})
-                with patch.multiple(server, db=SimpleNamespace(outlets=outlets), POS_CORE_API_BASE_URL="http://127.0.0.1:4001",
+                with patch_shared_multiple(db=SimpleNamespace(outlets=outlets), POS_CORE_API_BASE_URL="http://127.0.0.1:4001",
                                     get_current_user=AsyncMock(return_value={"role": "platform_admin"}),
                                     require_business_management=AsyncMock(), require_business_module_enabled=AsyncMock()), \
                      patch.object(server.pos_outlet_commands, "enqueue", queue):
@@ -52,7 +53,7 @@ class OutletSyncTests(unittest.IsolatedAsyncioTestCase):
 
     def test_client_form_version_must_match_the_confirmed_source_version(self):
         record = {"pos_external_id": "source", "pos_metadata": {"updated_at": "version-2"}}
-        with patch.object(server, "POS_CORE_API_BASE_URL", "http://127.0.0.1:4001"):
+        with patch_shared("POS_CORE_API_BASE_URL", "http://127.0.0.1:4001"):
             for version in [None, "version-1"]:
                 with self.assertRaises(HTTPException) as caught:
                     server.require_source_edit_version(record, version)
@@ -62,7 +63,7 @@ class OutletSyncTests(unittest.IsolatedAsyncioTestCase):
     async def test_deleted_pos_outlet_is_not_recreated_by_snapshot(self):
         outlet = {"id": "o", "business_id": "b", "pos_external_id": "pos-o", "deleted_at": "confirmed-archive"}
         outlets = SimpleNamespace(find_one=AsyncMock(return_value=outlet), update_one=AsyncMock(), insert_one=AsyncMock())
-        with patch.multiple(server, db=SimpleNamespace(outlets=outlets), assert_pos_row_scope=AsyncMock()):
+        with patch_shared_multiple(db=SimpleNamespace(outlets=outlets), assert_pos_row_scope=AsyncMock()):
             self.assertEqual(await server.sync_bridge_outlet({"id": "pos-o", "name": "Retained"}, "b", "now"), "o")
         outlets.update_one.assert_not_awaited()
         outlets.insert_one.assert_not_awaited()

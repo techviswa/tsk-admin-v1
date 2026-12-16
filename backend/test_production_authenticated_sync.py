@@ -4,15 +4,17 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock, patch
 
 import httpx
+from testing_support import patch_shared
 
 with patch.dict(os.environ, {"MONGO_URL": "mongodb://127.0.0.1:27017", "DB_NAME": "admincore_guard_tests"}):
     import server
+import core.security
 
 
 class AuthenticatedSyncTests(unittest.IsolatedAsyncioTestCase):
     async def test_order_change_refreshes_kitchen_for_same_business_and_retries_failure(self):
-        with patch.object(server, "get_pos_bridge_system_user", new_callable=AsyncMock, return_value={"id": "system"}), \
-             patch.object(server, "sync_pos_bridge_resource_for_system", new_callable=AsyncMock) as sync:
+        with patch_shared("get_pos_bridge_system_user", new_callable=AsyncMock, return_value={"id": "system"}), \
+             patch_shared("sync_pos_bridge_resource_for_system", new_callable=AsyncMock) as sync:
             sync.return_value = {"status": "success", "error_count": 0}
             await server.process_pos_change("orders", "business-a", {"action": "updated"})
             self.assertEqual([(call.args[0], call.args[1]) for call in sync.await_args_list],
@@ -29,12 +31,12 @@ class AuthenticatedSyncTests(unittest.IsolatedAsyncioTestCase):
         database = SimpleNamespace(users=SimpleNamespace(find_one=AsyncMock(side_effect=lambda query, *args: account if query.get("id") == "admin" else target)),
                                    pos_profile_jobs=SimpleNamespace(find_one=AsyncMock(return_value=None)),
                                    businesses=SimpleNamespace(find=Mock(return_value=SimpleNamespace(to_list=AsyncMock(return_value=[{"id": "a"}, {"id": "b"}])))))
-        with patch.object(server, "db", database), patch.object(server, "POS_CORE_API_BASE_URL", "https://pos.invalid"), \
-             patch.object(server, "validate_business_access", new_callable=AsyncMock) as scope, \
-             patch.object(server, "require_business_module_enabled", new_callable=AsyncMock), \
+        with patch_shared("db", database), patch_shared("POS_CORE_API_BASE_URL", "https://pos.invalid"), \
+             patch_shared("validate_business_access", new_callable=AsyncMock) as scope, \
+             patch_shared("require_business_module_enabled", new_callable=AsyncMock), \
              patch.object(server.pos_profile_updates, "enqueue", new_callable=AsyncMock, return_value={"status": "pending"}) as enqueue, \
-             patch.object(server, "push_admin_user_to_pos", new_callable=AsyncMock) as push:
-            token = server.create_access_token(account["id"], account["email"])
+             patch_shared("push_admin_user_to_pos", new_callable=AsyncMock) as push:
+            token = core.security.create_access_token(account["id"], account["email"])
             async with httpx.AsyncClient(transport=httpx.ASGITransport(app=server.app), base_url="http://test") as client:
                 result = await client.post("/api/users/staff/sync-pos", headers={"Authorization": f"Bearer {token}"})
             self.assertEqual(result.status_code, 202, result.text)
@@ -48,8 +50,8 @@ class AuthenticatedSyncTests(unittest.IsolatedAsyncioTestCase):
         response = SimpleNamespace(status_code=429, headers={"Retry-After": "7"})
         from unittest.mock import Mock
         session = SimpleNamespace(request=Mock(return_value=response))
-        with patch.object(server, "POS_CORE_RATE_LIMIT_UNTIL", 0), \
-             patch.object(server, "pos_next_request_at", 0), \
+        with patch_shared("POS_CORE_RATE_LIMIT_UNTIL", 0), \
+             patch_shared("pos_next_request_at", 0), \
              patch.object(server.time, "time", return_value=100):
             for _ in range(2):
                 with self.assertRaises(server.HTTPException) as error:
@@ -64,9 +66,9 @@ class AuthenticatedSyncTests(unittest.IsolatedAsyncioTestCase):
         async def fail_owner(*args, **kwargs):
             await kwargs["progress"]("owner")
             raise server.HTTPException(status_code=502, detail="POS unavailable")
-        with patch.object(server, "db", database), \
-             patch.object(server, "provision_business_end_to_end", side_effect=fail_owner), \
-             patch.object(server, "mark_business_pos_status", new_callable=AsyncMock):
+        with patch_shared("db", database), \
+             patch_shared("provision_business_end_to_end", side_effect=fail_owner), \
+             patch_shared("mark_business_pos_status", new_callable=AsyncMock):
             await server.run_pos_provisioning_job({"id": "job", "business_id": "a", "attempts": 0, "max_attempts": 5})
         final_update = jobs.update_one.call_args.args[1]
         self.assertEqual(final_update["$set"]["status"], "retrying")
@@ -81,14 +83,14 @@ class AuthenticatedSyncTests(unittest.IsolatedAsyncioTestCase):
         users = SimpleNamespace(find_one=AsyncMock(side_effect=[account, None, {"id": "staff", "email": "staff@example.test"}]),
                                 insert_one=AsyncMock(), count_documents=AsyncMock(return_value=0), delete_one=AsyncMock())
         database = SimpleNamespace(users=users, businesses=SimpleNamespace(find_one=AsyncMock(return_value={"id": "a"})))
-        with patch.object(server, "db", database), patch.object(server, "POS_CORE_API_BASE_URL", "https://pos.invalid"), \
-             patch.object(server, "validate_client_business_ids", new_callable=AsyncMock), \
-             patch.object(server, "require_business_module_enabled", new_callable=AsyncMock), \
-             patch.object(server, "enforce_limit", new_callable=AsyncMock), \
-             patch.object(server, "create_audit_log", new_callable=AsyncMock), \
+        with patch_shared("db", database), patch_shared("POS_CORE_API_BASE_URL", "https://pos.invalid"), \
+             patch_shared("validate_client_business_ids", new_callable=AsyncMock), \
+             patch_shared("require_business_module_enabled", new_callable=AsyncMock), \
+             patch_shared("enforce_limit", new_callable=AsyncMock), \
+             patch_shared("create_audit_log", new_callable=AsyncMock), \
              patch.object(server.pos_profile_updates, "enqueue", new_callable=AsyncMock) as enqueue, \
-             patch.object(server, "push_admin_user_to_pos", new_callable=AsyncMock) as push:
-            token = server.create_access_token(account["id"], account["email"])
+             patch_shared("push_admin_user_to_pos", new_callable=AsyncMock) as push:
+            token = core.security.create_access_token(account["id"], account["email"])
             async with httpx.AsyncClient(transport=httpx.ASGITransport(app=server.app), base_url="http://test") as client:
                 result = await client.post("/api/users", json={"name": "Staff", "email": "staff@example.test", "password": "password123", "role": "staff", "business_ids": ["a"]}, headers={"Authorization": f"Bearer {token}"})
         self.assertEqual(result.status_code, 202, result.text)
@@ -104,10 +106,10 @@ class AuthenticatedSyncTests(unittest.IsolatedAsyncioTestCase):
             business = {"id": own, "pos_external_id": f"pos-{own}", "pos_tenant_id": f"tenant-{own}"}
             database = SimpleNamespace(users=SimpleNamespace(find_one=AsyncMock(return_value=account)),
                                        businesses=SimpleNamespace(find_one=AsyncMock(return_value=business)))
-            with patch.object(server, "db", database), \
-                 patch.object(server, "require_pos_bridge_access", new_callable=AsyncMock), \
-                 patch.object(server, "pos_bridge_request", new_callable=AsyncMock) as export:
-                token = server.create_access_token(account["id"], account["email"])
+            with patch_shared("db", database), \
+                 patch_shared("require_pos_bridge_access", new_callable=AsyncMock), \
+                 patch_shared("pos_bridge_request", new_callable=AsyncMock) as export:
+                token = core.security.create_access_token(account["id"], account["email"])
                 async with httpx.AsyncClient(transport=httpx.ASGITransport(app=server.app), base_url="http://test") as client:
                     for tenant, expected in [(f"tenant-{own}", 200), ("wrong-tenant", 409)]:
                         export.return_value = [{"id": "product", "business_id": f"pos-{own}", "tenant_id": tenant}]
@@ -120,11 +122,11 @@ class AuthenticatedSyncTests(unittest.IsolatedAsyncioTestCase):
         database = SimpleNamespace(users=SimpleNamespace(find_one=AsyncMock(side_effect=lambda query, *args: account if query.get("id") == "admin" else target)),
                                    businesses=SimpleNamespace(find_one=AsyncMock(return_value={"id": "a"}),
                                        find=Mock(return_value=SimpleNamespace(to_list=AsyncMock(return_value=[{"id": "a"}])))))
-        with patch.object(server, "db", database), patch.object(server, "POS_CORE_API_BASE_URL", "https://pos.invalid"), \
-             patch.object(server, "require_business_module_enabled", new_callable=AsyncMock), \
+        with patch_shared("db", database), patch_shared("POS_CORE_API_BASE_URL", "https://pos.invalid"), \
+             patch_shared("require_business_module_enabled", new_callable=AsyncMock), \
              patch.object(server.pos_profile_updates, "enqueue", new_callable=AsyncMock) as enqueue, \
-             patch.object(server, "push_admin_user_to_pos", new_callable=AsyncMock) as push:
-            token = server.create_access_token(account["id"], account["email"])
+             patch_shared("push_admin_user_to_pos", new_callable=AsyncMock) as push:
+            token = core.security.create_access_token(account["id"], account["email"])
             async with httpx.AsyncClient(transport=httpx.ASGITransport(app=server.app), base_url="http://test") as client:
                 result = await client.put("/api/users/staff", json={"name": "Updated name"}, headers={"Authorization": f"Bearer {token}"})
         self.assertEqual(result.status_code, 202, result.text)
@@ -138,10 +140,10 @@ class AuthenticatedSyncTests(unittest.IsolatedAsyncioTestCase):
             account = {"id": f"owner-{own}", "email": f"{own}@example.test", "role": "business_owner", "business_ids": [own]}
             database = SimpleNamespace(users=SimpleNamespace(find_one=AsyncMock(return_value=account)),
                 businesses=SimpleNamespace(find_one=AsyncMock(side_effect=lambda query, *args: {"id": query["id"]})))
-            with patch.object(server, "db", database), \
-                 patch.object(server, "pos_bridge_request", new_callable=AsyncMock) as export, \
+            with patch_shared("db", database), \
+                 patch_shared("pos_bridge_request", new_callable=AsyncMock) as export, \
                  patch.object(server.pos_sync_worker, "enqueue_snapshot", new_callable=AsyncMock) as queue:
-                token = server.create_access_token(account["id"], account["email"])
+                token = core.security.create_access_token(account["id"], account["email"])
                 async with httpx.AsyncClient(transport=httpx.ASGITransport(app=server.app), base_url="http://test") as client:
                     headers = {"Authorization": f"Bearer {token}"}
                     for resource in ["products", "bills", "payments", "customers", "inventory", "reports", "staff-shifts"]:
@@ -163,12 +165,12 @@ class AuthenticatedSyncTests(unittest.IsolatedAsyncioTestCase):
         database = SimpleNamespace(businesses=SimpleNamespace(find_one=AsyncMock(return_value=business)),
                                    users=SimpleNamespace(find_one=AsyncMock(return_value=owner)))
         steps = {"business": {"business_id": "pos-a", "tenant_id": "tenant-a"}, "owner_id": "owner"}
-        with patch.object(server, "db", database), patch.object(server, "POS_CORE_API_BASE_URL", "https://pos.invalid"), \
-             patch.object(server, "mark_business_pos_status", new_callable=AsyncMock) as mark, \
-             patch.object(server, "provision_admin_business_to_pos", new_callable=AsyncMock) as provision, \
-             patch.object(server, "push_admin_user_to_pos", new_callable=AsyncMock) as push, \
-             patch.object(server, "ensure_business_owner_user", new_callable=AsyncMock, return_value=owner), \
-             patch.object(server, "ensure_default_outlet_for_business", new_callable=AsyncMock, return_value={"pos_external_id": "outlet", "pos_synced": True}):
+        with patch_shared("db", database), patch_shared("POS_CORE_API_BASE_URL", "https://pos.invalid"), \
+             patch_shared("mark_business_pos_status", new_callable=AsyncMock) as mark, \
+             patch_shared("provision_admin_business_to_pos", new_callable=AsyncMock) as provision, \
+             patch_shared("push_admin_user_to_pos", new_callable=AsyncMock) as push, \
+             patch_shared("ensure_business_owner_user", new_callable=AsyncMock, return_value=owner), \
+             patch_shared("ensure_default_outlet_for_business", new_callable=AsyncMock, return_value={"pos_external_id": "outlet", "pos_synced": True}):
             result = await server.provision_business_end_to_end("a", steps=steps, enqueue_on_failure=False)
         self.assertTrue(result["configured"])
         provision.assert_not_awaited()

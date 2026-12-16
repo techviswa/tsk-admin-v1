@@ -5,6 +5,7 @@ from unittest.mock import AsyncMock, patch
 from decimal import Decimal
 from fastapi import HTTPException
 from pos_projection import require_local_write, money, bill_revenue, report_filter
+from testing_support import patch_shared, patch_shared_multiple
 
 with patch.dict(os.environ, {"MONGO_URL": "mongodb://127.0.0.1:27017", "DB_NAME": "release_tests"}):
     import server
@@ -37,7 +38,7 @@ class ReleaseIntegrityTests(unittest.IsolatedAsyncioTestCase):
         for resource, function, default in [("products", server.sync_bridge_product, "Same name"), ("outlets", server.sync_bridge_outlet, "Same name")]:
             with self.subTest(resource=resource):
                 collection = SimpleNamespace(find_one=AsyncMock(return_value=None), insert_one=AsyncMock())
-                with patch.multiple(server, db=SimpleNamespace(**{resource: collection}), assert_pos_row_scope=AsyncMock()):
+                with patch_shared_multiple(db=SimpleNamespace(**{resource: collection}), assert_pos_row_scope=AsyncMock()):
                     await function({"id": "new-source", "name": default, "code": "SAME"}, "business", "now")
                 query = collection.find_one.call_args.args[0]
                 self.assertEqual(query["business_id"], "business")
@@ -54,7 +55,7 @@ class ProjectionDatabaseTests(unittest.IsolatedAsyncioTestCase):
                 {'id': 'alias', 'business_id': 'local', 'pos_external_id': 'source', 'name': 'Archived duplicate', 'source_alias_to': 'canonical', 'deleted_at': 'archived'},
                 {'id': 'canonical', 'business_id': 'local', 'pos_external_id': 'source', 'name': 'Before import'},
             ])
-            with patch.object(server, 'db', self.database), patch.object(server, 'assert_pos_row_scope', AsyncMock()):
+            with patch_shared('db', self.database), patch_shared('assert_pos_row_scope', AsyncMock()):
                 result = await importer({'id': 'source', 'business_id': 'pos-local', 'tenant_id': 'tenant', 'name': 'Confirmed source', 'price': 10, 'stock': 5}, 'local', 'now')
             self.assertEqual(result, 'canonical')
             self.assertEqual((await collection.find_one({'id': 'canonical'}))['name'], 'Confirmed source')
@@ -63,7 +64,7 @@ class ProjectionDatabaseTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_concurrent_audit_replay_records_one_operation(self):
         import asyncio
-        with patch.object(server, 'db', self.database):
+        with patch_shared('db', self.database):
             await asyncio.gather(*(server.create_audit_log('a', 'actor', 'actor@example.test', 'updated', 'outlet', 'o',
                 {'pos_confirmed': True}, operation_id='same-command') for _ in range(20)))
         self.assertEqual(await self.database.audit_logs.count_documents({'entity_id': 'o'}), 1)

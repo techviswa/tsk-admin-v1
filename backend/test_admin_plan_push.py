@@ -3,6 +3,7 @@ import os
 import unittest
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
+from testing_support import patch_shared
 
 with patch.dict(os.environ, {"MONGO_URL": "mongodb://127.0.0.1:27017", "DB_NAME": "admincore_plan_push_tests"}):
     import server
@@ -37,14 +38,14 @@ def fake_db(linked=True, existing_sub=True):
 class AdminPlanPushTests(unittest.IsolatedAsyncioTestCase):
     def patches(self, db, pos_request):
         return [
-            patch.object(server, "db", db),
-            patch.object(server, "POS_CORE_API_BASE_URL", "https://pos.example.com"),
-            patch.object(server, "get_current_user", new_callable=AsyncMock, return_value=ADMIN),
-            patch.object(server, "validate_business_access", new_callable=AsyncMock),
-            patch.object(server, "pos_headers_for_admin_business", new_callable=AsyncMock, return_value={}),
-            patch.object(server, "pos_core_session_request", pos_request),
-            patch.object(server, "record_subscription_event", new_callable=AsyncMock),
-            patch.object(server, "create_audit_log", new_callable=AsyncMock),
+            patch_shared("db", db),
+            patch_shared("POS_CORE_API_BASE_URL", "https://pos.example.com"),
+            patch_shared("get_current_user", new_callable=AsyncMock, return_value=ADMIN),
+            patch_shared("validate_business_access", new_callable=AsyncMock),
+            patch_shared("pos_headers_for_admin_business", new_callable=AsyncMock, return_value={}),
+            patch_shared("pos_core_session_request", pos_request),
+            patch_shared("record_subscription_event", new_callable=AsyncMock),
+            patch_shared("create_audit_log", new_callable=AsyncMock),
         ]
 
     async def run_with(self, db, pos_request, coro_factory):
