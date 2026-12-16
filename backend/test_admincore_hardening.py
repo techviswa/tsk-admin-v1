@@ -5,6 +5,7 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
 
 import httpx
+from testing_support import patch_shared
 
 with patch.dict(os.environ, {"MONGO_URL": "mongodb://127.0.0.1:27017", "DB_NAME": "admincore_hardening_tests"}):
     import server
@@ -15,7 +16,7 @@ with patch.dict(os.environ, {"MONGO_URL": "mongodb://127.0.0.1:27017", "DB_NAME"
 class BridgeIdentityTests(unittest.IsolatedAsyncioTestCase):
     async def test_bridge_never_borrows_a_tenant_account(self):
         users = SimpleNamespace(find_one=AsyncMock(return_value=None))
-        with patch.object(server, "db", SimpleNamespace(users=users)):
+        with patch_shared("db", SimpleNamespace(users=users)):
             user = await server.get_pos_bridge_system_user()
         self.assertEqual(user["id"], "pos-bridge-system")
         self.assertEqual(users.find_one.await_count, 1)
@@ -25,7 +26,7 @@ class BridgeIdentityTests(unittest.IsolatedAsyncioTestCase):
     async def test_bridge_uses_an_active_platform_admin_without_password_hash(self):
         admin = {"id": "a1", "role": "platform_admin", "email": "ops@example.test"}
         users = SimpleNamespace(find_one=AsyncMock(return_value=admin))
-        with patch.object(server, "db", SimpleNamespace(users=users)):
+        with patch_shared("db", SimpleNamespace(users=users)):
             self.assertEqual(await server.get_pos_bridge_system_user(), admin)
         projection = users.find_one.await_args.args[1]
         self.assertEqual(projection.get("password_hash"), 0)

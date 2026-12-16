@@ -4,6 +4,7 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
 from fastapi import HTTPException
 from pos_entitlements import pos_entitlement_payload
+from testing_support import patch_shared, patch_shared_multiple
 
 with patch.dict(os.environ, {'MONGO_URL': 'mongodb://127.0.0.1:27017', 'DB_NAME': 'fulfillment_policy_tests'}):
     import server
@@ -11,8 +12,8 @@ with patch.dict(os.environ, {'MONGO_URL': 'mongodb://127.0.0.1:27017', 'DB_NAME'
 
 class FulfillmentPolicyTests(unittest.IsolatedAsyncioTestCase):
     async def test_tenant_cannot_change_platform_billing_policy(self):
-        with patch.object(server, 'get_current_user', AsyncMock(return_value={'role': 'business_owner'})), \
-             patch.object(server, 'validate_business_access', AsyncMock()) as access:
+        with patch_shared('get_current_user', AsyncMock(return_value={'role': 'business_owner'})), \
+             patch_shared('validate_business_access', AsyncMock()) as access:
             with self.assertRaises(HTTPException) as caught:
                 await server.update_fulfillment_modes('business', None)
             self.assertEqual(caught.exception.status_code, 403)
@@ -23,7 +24,7 @@ class FulfillmentPolicyTests(unittest.IsolatedAsyncioTestCase):
         business = {'id': 'business', 'pos_external_id': 'source', 'pos_tenant_id': 'tenant', 'fulfillment_modes': modes, 'fulfillment_modes_version': 1}
         collection = SimpleNamespace(update_one=AsyncMock(return_value=SimpleNamespace(matched_count=1)))
         worker = SimpleNamespace(enqueue_snapshot=AsyncMock())
-        with patch.multiple(server, db=SimpleNamespace(businesses=collection), pos_sync_worker=worker,
+        with patch_shared_multiple(db=SimpleNamespace(businesses=collection), pos_sync_worker=worker,
                             get_current_user=AsyncMock(return_value={'id': 'admin', 'email': 'admin@test'}),
                             require_platform_permission=lambda *args: None,
                             validate_business_access=AsyncMock(return_value=business), create_audit_log=AsyncMock()):
@@ -37,7 +38,7 @@ class FulfillmentPolicyTests(unittest.IsolatedAsyncioTestCase):
         valid = dict.fromkeys(server.FULFILLMENT_MODES, True)
         collection = SimpleNamespace(update_one=AsyncMock(return_value=SimpleNamespace(matched_count=0)))
         worker = SimpleNamespace(enqueue_snapshot=AsyncMock())
-        with patch.multiple(server, db=SimpleNamespace(businesses=collection), pos_sync_worker=worker,
+        with patch_shared_multiple(db=SimpleNamespace(businesses=collection), pos_sync_worker=worker,
                             get_current_user=AsyncMock(return_value={}), require_platform_permission=lambda *args: None,
                             validate_business_access=AsyncMock(return_value={'pos_external_id': 'source', 'pos_tenant_id': 'tenant'})):
             for modes, version, status in [({**valid, 'TOKEN': 'false'}, 0, 422), (valid, True, 422), (valid, 0, 409)]:

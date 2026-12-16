@@ -4,9 +4,11 @@ import unittest
 from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
+from testing_support import patch_shared
 
 with patch.dict(os.environ, {"MONGO_URL": "mongodb://127.0.0.1:27017", "DB_NAME": "admincore_dashboard_home_tests"}):
     import server
+import routes.dashboard
 
 REQUEST = SimpleNamespace(cookies={}, headers={})
 ADMIN = {"id": "root", "email": "root@x.com", "role": "platform_admin", "business_ids": []}
@@ -38,10 +40,10 @@ def ist_today():
 class SalesTrendTests(unittest.IsolatedAsyncioTestCase):
     async def trend(self, rows):
         bills = SimpleNamespace(aggregate=lambda pipeline: Cursor(rows))
-        with patch.object(server, "get_current_user", new_callable=AsyncMock, return_value=ADMIN), \
-             patch.object(server, "pos_read_filter", new_callable=AsyncMock, return_value={"business_id": "b1"}), \
-             patch.object(server, "db", SimpleNamespace(pos_bills=bills)):
-            return await server.get_sales_trend(REQUEST, business_id="b1", days=7)
+        with patch_shared("get_current_user", new_callable=AsyncMock, return_value=ADMIN), \
+             patch_shared("pos_read_filter", new_callable=AsyncMock, return_value={"business_id": "b1"}), \
+             patch_shared("db", SimpleNamespace(pos_bills=bills)):
+            return await routes.dashboard.get_sales_trend(REQUEST, business_id="b1", days=7)
 
     async def test_every_day_is_present_and_empty_days_are_zero(self):
         today = ist_today().isoformat()
@@ -78,9 +80,9 @@ class AttentionTests(unittest.IsolatedAsyncioTestCase):
         db = self.fake_db(
             [{"business_id": "b1", "status": "trial", "trial_end": soon}, {"business_id": "b2", "status": "past_due"}],
             failed_jobs=[{"_id": {"business_id": "b1", "plan": True}, "count": 1}])
-        with patch.object(server, "get_current_user", new_callable=AsyncMock, return_value=ADMIN), \
-             patch.object(server, "db", db):
-            result = await server.get_attention_items(REQUEST)
+        with patch_shared("get_current_user", new_callable=AsyncMock, return_value=ADMIN), \
+             patch_shared("db", db):
+            result = await routes.dashboard.get_attention_items(REQUEST)
         titles = [item["title"] for item in result["items"]]
         self.assertEqual(titles[0:2], ["Plan change has not reached the POS", "Payment overdue"])
         self.assertIn("Trial ends in 3 days", titles)
@@ -88,9 +90,9 @@ class AttentionTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(result["items"][0]["business_name"], "Cafe One")
 
     async def test_business_owners_do_not_see_the_platform_list(self):
-        with patch.object(server, "get_current_user", new_callable=AsyncMock, return_value=OWNER):
+        with patch_shared("get_current_user", new_callable=AsyncMock, return_value=OWNER):
             with self.assertRaises(server.HTTPException) as raised:
-                await server.get_attention_items(REQUEST)
+                await routes.dashboard.get_attention_items(REQUEST)
         self.assertEqual(raised.exception.status_code, 403)
 
 

@@ -3,6 +3,7 @@ import unittest
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock, patch
 from fastapi import HTTPException
+from testing_support import patch_shared, patch_shared_multiple
 
 with patch.dict(os.environ, {'MONGO_URL': 'mongodb://127.0.0.1:27017', 'DB_NAME': 'export_cursor_unit'}):
     import server
@@ -18,7 +19,7 @@ class ExportCursorTests(unittest.IsolatedAsyncioTestCase):
     async def fetch(self, pages, params=None):
         responses = [SimpleNamespace(status_code=200, json=Mock(return_value=value), raise_for_status=Mock()) for value in pages]
         self.send = Mock(side_effect=responses)
-        with patch.multiple(server, POS_CORE_API_BASE_URL='http://pos.test', POS_CORE_API_KEY='unit-key',
+        with patch_shared_multiple(POS_CORE_API_BASE_URL='http://pos.test', POS_CORE_API_KEY='unit-key',
                             pos_headers_for_admin_business=AsyncMock(return_value={'business_id': 'pos-b', 'x-tenant-id': 'tenant'}),
                             raise_if_pos_rate_limited=Mock(), send_pos_request=self.send,
                             prepare_pos_bridge_rows=AsyncMock(side_effect=lambda resource, payload, business: payload['items']),
@@ -39,7 +40,7 @@ class ExportCursorTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_filtered_export_never_infers_other_records_are_missing(self):
         result = await self.fetch([page('active', complete=False)], {'limit': 1, 'status': 'active'})
-        with patch.object(server, 'expected_pos_scope_for_business', AsyncMock()) as scope:
+        with patch_shared('expected_pos_scope_for_business', AsyncMock()) as scope:
             await server.reconcile_complete_pos_snapshot('attendance', {}, result, [], [], 'b', 'now')
         scope.assert_not_awaited()
 
@@ -58,7 +59,7 @@ class ExportCursorTests(unittest.IsolatedAsyncioTestCase):
     async def test_unfiltered_complete_cursor_export_can_reconcile_absent_rows(self):
         result = await self.fetch([page('present')])
         reconcile = AsyncMock()
-        with patch.multiple(server, db={'records': object(), 'pos_change_jobs': SimpleNamespace(update_many=AsyncMock())}, expected_pos_scope_for_business=AsyncMock(return_value={'business_id': 'pos-b', 'tenant_id': 'tenant'}),
+        with patch_shared_multiple(db={'records': object(), 'pos_change_jobs': SimpleNamespace(update_many=AsyncMock())}, expected_pos_scope_for_business=AsyncMock(return_value={'business_id': 'pos-b', 'tenant_id': 'tenant'}),
                             reconcile_snapshot=reconcile):
             await server.reconcile_complete_pos_snapshot('attendance', {'collection': 'records'}, result, [{'external_id': 'present'}], [], 'b', 'now')
             reconcile.assert_awaited_once()

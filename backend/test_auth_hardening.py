@@ -5,9 +5,13 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
 
 import auth_guard
+from testing_support import patch_shared
 
 with patch.dict(os.environ, {"MONGO_URL": "mongodb://127.0.0.1:27017", "DB_NAME": "admincore_auth_tests"}):
     import server
+import routes.auth
+import core.security
+import core.models
 
 
 class FakeCollection:
@@ -52,9 +56,9 @@ class LoginThrottleTests(unittest.IsolatedAsyncioTestCase):
         for _ in range(auth_guard.MAX_FAILED_ATTEMPTS):
             await auth_guard.record_failed_attempt(col, "a@x.com", "testclient")
         request = SimpleNamespace(headers={}, client=SimpleNamespace(host="testclient"))
-        with patch.object(server, "db", SimpleNamespace(login_attempts=col, users=SimpleNamespace(find_one=AsyncMock()))):
+        with patch_shared("db", SimpleNamespace(login_attempts=col, users=SimpleNamespace(find_one=AsyncMock()))):
             with self.assertRaises(server.HTTPException) as raised:
-                await server.login(server.LoginRequest(email="a@x.com", password="right"), request, server.Response())
+                await routes.auth.login(core.models.LoginRequest(email="a@x.com", password="right"), request, server.Response())
         self.assertEqual(raised.exception.status_code, 429)
 
 
@@ -67,34 +71,34 @@ class SessionRevocationTests(unittest.IsolatedAsyncioTestCase):
         return SimpleNamespace(cookies={}, headers={"Authorization": f"Bearer {token}"})
 
     async def test_token_from_before_logout_is_rejected(self):
-        old = server.create_access_token("u1", "a@x.com", 0)
-        with patch.object(server, "db", await self._user_for(1)):
+        old = core.security.create_access_token("u1", "a@x.com", 0)
+        with patch_shared("db", await self._user_for(1)):
             with self.assertRaises(server.HTTPException) as raised:
                 await server.get_current_user(self._request(old))
         self.assertEqual(raised.exception.status_code, 401)
 
     async def test_current_version_token_is_accepted(self):
-        token = server.create_access_token("u1", "a@x.com", 2)
-        with patch.object(server, "db", await self._user_for(2)):
+        token = core.security.create_access_token("u1", "a@x.com", 2)
+        with patch_shared("db", await self._user_for(2)):
             user = await server.get_current_user(self._request(token))
         self.assertEqual(user["id"], "u1")
 
     async def test_legacy_tokens_without_version_still_work_until_first_logout(self):
-        token = server.create_access_token("u1", "a@x.com")
-        with patch.object(server, "db", await self._user_for(0)):
+        token = core.security.create_access_token("u1", "a@x.com")
+        with patch_shared("db", await self._user_for(0)):
             self.assertEqual((await server.get_current_user(self._request(token)))["id"], "u1")
 
 
 class RegistrationPolicyTests(unittest.TestCase):
     def test_disabled_by_default_in_production(self):
         with patch.dict(os.environ, {"ALLOW_SELF_REGISTRATION": ""}), \
-             patch.object(server, "PRODUCTION_CONFIG_STATUS", {"production": True}):
-            self.assertFalse(server.self_registration_enabled())
+             patch_shared("PRODUCTION_CONFIG_STATUS", {"production": True}):
+            self.assertFalse(core.security.self_registration_enabled())
 
     def test_explicit_flag_wins(self):
         with patch.dict(os.environ, {"ALLOW_SELF_REGISTRATION": "true"}), \
-             patch.object(server, "PRODUCTION_CONFIG_STATUS", {"production": True}):
-            self.assertTrue(server.self_registration_enabled())
+             patch_shared("PRODUCTION_CONFIG_STATUS", {"production": True}):
+            self.assertTrue(core.security.self_registration_enabled())
 
     def test_cors_has_no_wildcard_vercel_default(self):
         cors = next(m for m in server.app.user_middleware if m.cls.__name__ == "CORSMiddleware")
@@ -116,9 +120,9 @@ class CsrfTests(unittest.TestCase):
 
     def test_tokens_are_not_echoed_in_json_by_default(self):
         with patch.dict(os.environ, {"EXPOSE_TOKENS_IN_BODY": ""}):
-            self.assertNotIn("access_token", server.session_body({"ok": 1}, "a", "r"))
+            self.assertNotIn("access_token", core.security.session_body({"ok": 1}, "a", "r"))
         with patch.dict(os.environ, {"EXPOSE_TOKENS_IN_BODY": "true"}):
-            self.assertEqual(server.session_body({}, "a", "r")["access_token"], "a")
+            self.assertEqual(core.security.session_body({}, "a", "r")["access_token"], "a")
 
 
 if __name__ == "__main__":

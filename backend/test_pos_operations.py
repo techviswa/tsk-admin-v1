@@ -5,6 +5,7 @@ from unittest.mock import AsyncMock, Mock, patch
 from fastapi import HTTPException
 from pos_operations import OPERATIONS, reconcile_snapshot
 from pos_sync_worker import PosSyncWorker
+from testing_support import patch_shared, patch_shared_multiple
 
 with patch.dict(os.environ, {"MONGO_URL": "mongodb://127.0.0.1:27017", "DB_NAME": "operations_tests"}):
     import server
@@ -22,7 +23,7 @@ class OperationsTests(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(update["$set"]["source_present"])
 
     async def test_partial_or_unpaged_exports_cannot_hide_cached_rows(self):
-        with patch.object(server, "expected_pos_scope_for_business", AsyncMock()) as scope:
+        with patch_shared("expected_pos_scope_for_business", AsyncMock()) as scope:
             await server.reconcile_complete_pos_snapshot("attendance", {}, {}, [], [], "b", "now")
             await server.reconcile_complete_pos_snapshot("attendance", {}, {"meta": {"pagination": {}}}, [], ["failed row"], "b", "now")
             await server.reconcile_complete_pos_snapshot("products", {}, {"meta": {"pagination": {"has_more": True}}}, [], [], "b", "now")
@@ -42,7 +43,7 @@ class OperationsTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(caught.exception.status_code, 409)
 
     async def test_unauthorized_business_is_rejected_before_querying_records(self):
-        with patch.multiple(server, get_current_user=AsyncMock(return_value={"role": "staff", "business_ids": ["allowed"]}),
+        with patch_shared_multiple(get_current_user=AsyncMock(return_value={"role": "staff", "business_ids": ["allowed"]}),
                             require_module_for_business_scope=AsyncMock()):
             with self.assertRaises(HTTPException) as caught:
                 await server.list_pos_admin_records("payroll", None, business_id="foreign")
@@ -50,7 +51,7 @@ class OperationsTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_tenant_reader_still_requires_module_entitlement(self):
         guard = AsyncMock(side_effect=HTTPException(403, "Module disabled"))
-        with patch.multiple(server, get_current_user=AsyncMock(return_value={"role": "manager", "business_ids": ["b"]}),
+        with patch_shared_multiple(get_current_user=AsyncMock(return_value={"role": "manager", "business_ids": ["b"]}),
                             require_module_for_business_scope=guard):
             with self.assertRaises(HTTPException) as caught:
                 await server.list_pos_admin_records("customer-profiles", None, business_id="b")
@@ -61,9 +62,9 @@ class OperationsTests(unittest.IsolatedAsyncioTestCase):
         collection = SimpleNamespace(find_one=AsyncMock(return_value=None), insert_one=AsyncMock())
         row = {"id": "card", "business_id": "pos-b", "tenant_id": "tenant", "balance": 0,
                "masked_code": "•••• 1234", "created_at": "2026-01-01T12:00:00Z"}
-        with patch.multiple(server, db={"pos_gift_cards": collection}, assert_pos_row_scope=AsyncMock(),
+        with patch_shared_multiple(db={"pos_gift_cards": collection}, assert_pos_row_scope=AsyncMock(),
                             local_outlet_id_for_pos_row=AsyncMock(return_value="")):
-            with patch.object(server, 'projection_privacy', return_value=SimpleNamespace(sanitize=AsyncMock(return_value=row))):
+            with patch_shared('projection_privacy', return_value=SimpleNamespace(sanitize=AsyncMock(return_value=row))):
                 await server.persist_bridge_pos_record(server.POS_BRIDGE_RESOURCES["gift-cards"], row, "local-b", {"id": "admin"}, "now")
         saved = collection.insert_one.call_args.args[0]
         self.assertEqual(saved["metadata"]["balance"], 0)
@@ -75,7 +76,7 @@ class OperationsTests(unittest.IsolatedAsyncioTestCase):
         cursor.sort.return_value = cursor; cursor.skip.return_value = cursor
         cursor.to_list = AsyncMock(return_value=[{"id": "r", "business_id": "b"}])
         collection = SimpleNamespace(find=Mock(return_value=cursor), count_documents=AsyncMock(return_value=52))
-        with patch.multiple(server, db={"pos_gift_cards": collection},
+        with patch_shared_multiple(db={"pos_gift_cards": collection},
                             get_current_user=AsyncMock(return_value={"role": "platform_admin"}),
                             require_module_for_business_scope=AsyncMock(),
                             pos_business_filter=AsyncMock(return_value={"business_id": "b"}),

@@ -6,6 +6,7 @@ from unittest.mock import AsyncMock, patch
 from fastapi import HTTPException
 from test_pos_product_commands import lease
 
+from testing_support import patch_shared_multiple
 with patch.dict(os.environ, {'MONGO_URL': 'mongodb://127.0.0.1:27017', 'DB_NAME': 'source_review_test'}):
     import server
 
@@ -25,7 +26,7 @@ class SourceMappingReviewTests(unittest.IsolatedAsyncioTestCase):
         self.proxy = AsyncMock(return_value={'items': [{'id': 'source', 'business_id': 'pos-b', 'tenant_id': 'tenant', 'name': 'Same name', 'updated_at': '2026-10-28T00:00:00Z'}]})
         self.audit = AsyncMock()
         database = Database(outlets=self.collection, products=self.collection, pos_import_leases=None)
-        with patch.multiple(server, db=database, validate_business_access=AsyncMock(), import_lease=lease,
+        with patch_shared_multiple(db=database, validate_business_access=AsyncMock(), import_lease=lease,
                             pos_bridge_request=self.proxy, assert_pos_row_scope=AsyncMock(), create_audit_log=self.audit):
             return await server.link_pos_record_source('outlets', 'legacy', server.ProductSourceLink(source_id=source_id, reason='Reviewed exact source ID', archive_duplicate=archive),
                                                        {'id': 'admin', 'email': 'admin@example.test', 'role': 'platform_admin'})

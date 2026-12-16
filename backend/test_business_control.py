@@ -4,9 +4,11 @@ import os
 import unittest
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
+from testing_support import patch_shared
 
 with patch.dict(os.environ, {"MONGO_URL": "mongodb://127.0.0.1:27017", "DB_NAME": "admincore_business_control_tests"}):
     import server
+import core.catalog
 
 REQUEST = SimpleNamespace(cookies={}, headers={})
 ADMIN = {"id": "root", "email": "root@x.com", "role": "platform_admin", "business_ids": []}
@@ -23,13 +25,13 @@ ENTITLEMENTS = {"subscription_active": True, "subscription": {"status": "active"
 class Base(unittest.IsolatedAsyncioTestCase):
     def common(self, user=ADMIN, db=None):
         managers = [
-            patch.object(server, "get_current_user", new_callable=AsyncMock, return_value=user),
-            patch.object(server, "validate_business_access", new_callable=AsyncMock, return_value=BUSINESS),
-            patch.object(server, "record_subscription_event", new_callable=AsyncMock),
-            patch.object(server, "create_audit_log", new_callable=AsyncMock),
+            patch_shared("get_current_user", new_callable=AsyncMock, return_value=user),
+            patch_shared("validate_business_access", new_callable=AsyncMock, return_value=BUSINESS),
+            patch_shared("record_subscription_event", new_callable=AsyncMock),
+            patch_shared("create_audit_log", new_callable=AsyncMock),
         ]
         if db is not None:
-            managers.append(patch.object(server, "db", db))
+            managers.append(patch_shared("db", db))
         for manager in managers:
             manager.start()
             self.addCleanup(manager.stop)
@@ -101,10 +103,10 @@ class PosControlTests(Base):
 
     async def run_control(self, pos_reply):
         self.common(db=self.control_db())
-        with patch.object(server, "get_business_entitlements", new_callable=AsyncMock, return_value=ENTITLEMENTS), \
-             patch.object(server, "POS_CORE_API_BASE_URL", "https://pos.example.com"), \
-             patch.object(server, "pos_headers_for_admin_business", new_callable=AsyncMock, return_value={}), \
-             patch.object(server, "pos_core_session_request", pos_reply):
+        with patch_shared("get_business_entitlements", new_callable=AsyncMock, return_value=ENTITLEMENTS), \
+             patch_shared("POS_CORE_API_BASE_URL", "https://pos.example.com"), \
+             patch_shared("pos_headers_for_admin_business", new_callable=AsyncMock, return_value={}), \
+             patch_shared("pos_core_session_request", pos_reply):
             return await server.business_pos_control("b1", REQUEST)
 
     async def test_reports_in_sync_when_the_pos_matches(self):
@@ -148,9 +150,9 @@ class FeatureSwitchTests(Base):
         return fake
 
     def patches(self, fake):
-        for manager in (patch.object(server, "POS_CORE_API_BASE_URL", "https://pos.example.com"),
-                        patch.object(server, "pos_headers_for_admin_business", new_callable=AsyncMock, return_value={}),
-                        patch.object(server, "pos_core_session_request", fake)):
+        for manager in (patch_shared("POS_CORE_API_BASE_URL", "https://pos.example.com"),
+                        patch_shared("pos_headers_for_admin_business", new_callable=AsyncMock, return_value={}),
+                        patch_shared("pos_core_session_request", fake)):
             manager.start()
             self.addCleanup(manager.stop)
 
@@ -218,7 +220,7 @@ class NotProvidedTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_dropped_resource_hides_old_rows_and_is_not_a_failure(self):
         coll = SimpleNamespace(update_many=AsyncMock())
-        with patch.object(server, "db", {"pos_notifications": coll}),              patch.object(server, "record_pos_bridge_sync_run", new_callable=AsyncMock, return_value={"status": "not_provided"}) as run:
+        with patch_shared("db", {"pos_notifications": coll}),              patch_shared("record_pos_bridge_sync_run", new_callable=AsyncMock, return_value={"status": "not_provided"}) as run:
             result = await server.record_pos_resource_not_provided(
                 "notifications", {"collection": "pos_notifications"}, "b1", ADMIN, "now")
         self.assertEqual(result["status"], "not_provided")
@@ -229,7 +231,7 @@ class NotProvidedTests(unittest.IsolatedAsyncioTestCase):
 class AdvertisedExportTests(unittest.IsolatedAsyncioTestCase):
     async def check(self, capabilities, endpoint):
         server._POS_EXPORTS_CACHE.clear()
-        with patch.object(server, "pos_headers_for_admin_business", new_callable=AsyncMock, return_value={}),              patch.object(server, "pos_core_session_request", new_callable=AsyncMock, return_value={"data": capabilities}):
+        with patch_shared("pos_headers_for_admin_business", new_callable=AsyncMock, return_value={}),              patch_shared("pos_core_session_request", new_callable=AsyncMock, return_value={"data": capabilities}):
             return await server.pos_exports_resource("x", {"endpoint": f"sync/export/{endpoint}"}, "b1")
 
     async def test_only_advertised_exports_are_requested(self):
@@ -295,7 +297,7 @@ class EntitlementRetryTests(unittest.TestCase):
 class PlanParityTests(unittest.TestCase):
     def test_business_plan_grants_every_pos_enterprise_feature(self):
         """The POS Enterprise plan has all nine switchable features; the AdminCore plan that maps to it must grant them."""
-        features = {code: True for code in server.PLATFORM_CORE_FEATURES + server.BUSINESS_FEATURES}
+        features = {code: True for code in core.catalog.PLATFORM_CORE_FEATURES + core.catalog.BUSINESS_FEATURES}
         payload = server.pos_entitlement_payload({"plan": {"slug": "business"}, "features": features, "limits": {}, "module_overrides": {}})
         for key in ("table-management", "kot", "qr-studio", "inventory", "barcode", "batch-tracking",
                     "outlet-inventory-allocation", "outlet-purchase-orders", "delivery-route-plan"):

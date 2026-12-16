@@ -7,6 +7,7 @@ from unittest.mock import AsyncMock, Mock, patch
 
 from pypdf import PdfReader
 from report_pdf import build_report, number, render_report_csv, render_report_pdf
+from testing_support import patch_shared
 
 with patch.dict(os.environ, {"MONGO_URL": "mongodb://127.0.0.1:27017", "DB_NAME": "report_export_test"}):
     import server
@@ -89,11 +90,11 @@ class ReportExportTests(unittest.IsolatedAsyncioTestCase):
         database.businesses = SimpleNamespace(find=Mock(return_value=SimpleNamespace(
             to_list=AsyncMock(return_value=[{'id': 'allowed', 'name': 'Allowed Cafe'}]))))
         scope = {'business_id': {'$in': ['allowed']}, 'tenant_scope_status': {'$ne': 'quarantined'}}
-        with patch.object(server, 'db', database), \
-             patch.object(server, 'get_current_user', AsyncMock(return_value={'role': 'manager'})), \
-             patch.object(server, 'require_module_for_business_scope', AsyncMock()), \
-             patch.object(server, 'pos_read_filter', AsyncMock(return_value=scope)), \
-             patch.object(server, 'summarize_pos_collection', AsyncMock(return_value={'invalid_amounts': 0})):
+        with patch_shared('db', database), \
+             patch_shared('get_current_user', AsyncMock(return_value={'role': 'manager'})), \
+             patch_shared('require_module_for_business_scope', AsyncMock()), \
+             patch_shared('pos_read_filter', AsyncMock(return_value=scope)), \
+             patch_shared('summarize_pos_collection', AsyncMock(return_value={'invalid_amounts': 0})):
             response = await server.export_reports(None, business_id=None, report_type=report_type, format=format, outlet_id=None, date_from=None, date_to=None)
             if format == 'csv':
                 content = ''.join([chunk async for chunk in response.body_iterator])

@@ -2,6 +2,7 @@ import os
 import unittest
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
+from testing_support import patch_shared
 
 with patch.dict(os.environ, {"MONGO_URL": "mongodb://127.0.0.1:27017", "DB_NAME": "admincore_sync_tests"}):
     import server
@@ -16,20 +17,20 @@ class EntitlementSyncTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_applied_marker_requires_pos_acknowledgement(self):
         database = self.fixtures()
-        with patch.object(server, "db", database), \
-             patch.object(server, "get_business_entitlements", AsyncMock(return_value={"features": {"kot.basic": True}})), \
-             patch.object(server, "pos_headers_for_admin_business", AsyncMock(return_value={"x-tenant-id": "tenant-a"})), \
-             patch.object(server, "pos_core_session_request", AsyncMock(side_effect=server.HTTPException(503, "offline"))):
+        with patch_shared("db", database), \
+             patch_shared("get_business_entitlements", AsyncMock(return_value={"features": {"kot.basic": True}})), \
+             patch_shared("pos_headers_for_admin_business", AsyncMock(return_value={"x-tenant-id": "tenant-a"})), \
+             patch_shared("pos_core_session_request", AsyncMock(side_effect=server.HTTPException(503, "offline"))):
             with self.assertRaises(server.HTTPException):
                 await server.process_pos_change("tenant-entitlements", "local-a")
         database.businesses.update_one.assert_not_awaited()
 
     async def test_worker_sends_actual_grants_with_verified_scope(self):
         database = self.fixtures()
-        with patch.object(server, "db", database), \
-             patch.object(server, "get_business_entitlements", AsyncMock(return_value={"features": {"kot.basic": True}})), \
-             patch.object(server, "pos_headers_for_admin_business", AsyncMock(return_value={"x-tenant-id": "tenant-a"})), \
-             patch.object(server, "pos_core_session_request", AsyncMock(return_value={"data": {}})) as send:
+        with patch_shared("db", database), \
+             patch_shared("get_business_entitlements", AsyncMock(return_value={"features": {"kot.basic": True}})), \
+             patch_shared("pos_headers_for_admin_business", AsyncMock(return_value={"x-tenant-id": "tenant-a"})), \
+             patch_shared("pos_core_session_request", AsyncMock(return_value={"data": {}})) as send:
             result = await server.process_pos_change("tenant-entitlements", "local-a")
         self.assertEqual(result["status"], "success")
         self.assertIn("kot", send.await_args.kwargs["json"]["enabled_features"])
@@ -39,7 +40,7 @@ class EntitlementSyncTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_import_cannot_change_existing_tenant_identity(self):
         database = self.fixtures()
-        with patch.object(server, "db", database):
+        with patch_shared("db", database):
             with self.assertRaises(server.HTTPException) as error:
                 await server.sync_bridge_business({"id": "pos-a", "tenantId": "other-tenant"}, {}, "now")
         self.assertEqual(error.exception.status_code, 409)
@@ -47,9 +48,9 @@ class EntitlementSyncTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_inactive_subscription_retains_history_feature_access(self):
         database = self.fixtures()
-        with patch.object(server, "db", database), \
-             patch.object(server, "get_business_entitlements", AsyncMock(return_value={"subscription_active": False})), \
-             patch.object(server, "pos_core_session_request", AsyncMock()) as send:
+        with patch_shared("db", database), \
+             patch_shared("get_business_entitlements", AsyncMock(return_value={"subscription_active": False})), \
+             patch_shared("pos_core_session_request", AsyncMock()) as send:
             result = await server.process_pos_change("tenant-entitlements", "local-a")
         self.assertEqual(result["skipped"], "inactive_subscription")
         send.assert_not_awaited()
@@ -59,10 +60,10 @@ class EntitlementSyncTests(unittest.IsolatedAsyncioTestCase):
         database.businesses.find_one = AsyncMock(return_value=None)
         request = SimpleNamespace(json=AsyncMock(return_value={"id": "old-event", "resource": "staff",
             "business_id": "deleted-fixture", "tenant_id": "deleted-tenant"}))
-        with patch.object(server, "db", database), \
-             patch.object(server, "require_pos_bridge_sync_key"), \
-             patch.object(server, "get_pos_bridge_system_user", AsyncMock(return_value={})), \
-             patch.object(server, "sync_bridge_business", AsyncMock()) as create:
+        with patch_shared("db", database), \
+             patch_shared("require_pos_bridge_sync_key"), \
+             patch_shared("get_pos_bridge_system_user", AsyncMock(return_value={})), \
+             patch_shared("sync_bridge_business", AsyncMock()) as create:
             with self.assertRaises(server.HTTPException) as error:
                 await server.receive_pos_bridge_sync_status(request)
         self.assertEqual(error.exception.status_code, 409)

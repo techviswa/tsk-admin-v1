@@ -4,8 +4,15 @@ import os
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
 from fastapi import HTTPException, Response
+from testing_support import patch_shared, patch_shared_multiple
 with patch.dict(os.environ, {'MONGO_URL': 'mongodb://127.0.0.1:27017', 'DB_NAME': 'membership_route_unit'}):
     import server
+import routes.settings
+import routes.integrations
+import routes.feature_flags
+import routes.control_center
+import routes.audit_logs
+import core.models
 
 
 class MembershipRouteTests(unittest.IsolatedAsyncioTestCase):
@@ -22,7 +29,7 @@ class MembershipRouteTests(unittest.IsolatedAsyncioTestCase):
                 if business_id == 'other' and not allow_all:
                     raise HTTPException(403, 'No authority in the remaining target')
             audit = AsyncMock()
-            with patch.multiple(server, db=database, get_current_user=AsyncMock(return_value=actor),
+            with patch_shared_multiple(db=database, get_current_user=AsyncMock(return_value=actor),
                 recover_business_assignments=AsyncMock(return_value=['owned']),
                 require_business_management=AsyncMock(side_effect=authority), require_business_module_enabled=AsyncMock(),
                 create_audit_log=audit):
@@ -43,7 +50,7 @@ class MembershipRouteTests(unittest.IsolatedAsyncioTestCase):
         actor = {'id': 'actor', 'status': 'active', 'role': 'manager', 'business_ids': ['business'],
                  'pos_links': {'business': {'user_id': 'source-actor', 'role': 'manager', 'status': 'active', 'permissions': ['products']}}}
         database = SimpleNamespace(users=SimpleNamespace(find_one=AsyncMock(return_value=actor)))
-        with patch.object(server, 'db', database), patch.object(server, 'require_business_management', AsyncMock()):
+        with patch_shared('db', database), patch_shared('require_business_management', AsyncMock()):
             headers = await server.queued_pos_actor_headers({'actor_id': 'actor'}, 'business', 'products')
             self.assertEqual(headers['x-admincore-actor-id'], 'source-actor')
             actor['pos_links']['business']['permissions'] = []
@@ -68,20 +75,20 @@ class MembershipRouteTests(unittest.IsolatedAsyncioTestCase):
     async def test_staff_membership_cannot_administer_or_read_secrets_despite_global_owner(self):
         calls = [
             lambda: server.update_business('staffed', server.BusinessUpdate(name='Wrong'), None),
-            lambda: server.list_settings('staffed', None),
-            lambda: server.update_setting('staffed', 'currency', server.SettingUpdate(value='USD'), None),
-            lambda: server.list_feature_flags('staffed', None),
-            lambda: server.create_feature_flag('staffed', server.FeatureFlagCreate(key='x', name='X'), None),
-            lambda: server.update_feature_flag('item', server.FeatureFlagUpdate(enabled=True), None),
-            lambda: server.delete_feature_flag('item', None),
-            lambda: server.list_integrations('staffed', None),
-            lambda: server.create_integration('staffed', server.IntegrationCreate(slug='x', name='X', type='api'), None),
-            lambda: server.update_integration('item', server.IntegrationUpdate(name='Wrong'), None),
-            lambda: server.delete_integration('item', None),
-            lambda: server.list_audit_logs('staffed', None),
-            lambda: server.get_control_center_overview(None, 'staffed'),
+            lambda: routes.settings.list_settings('staffed', None),
+            lambda: routes.settings.update_setting('staffed', 'currency', core.models.SettingUpdate(value='USD'), None),
+            lambda: routes.feature_flags.list_feature_flags('staffed', None),
+            lambda: routes.feature_flags.create_feature_flag('staffed', core.models.FeatureFlagCreate(key='x', name='X'), None),
+            lambda: routes.feature_flags.update_feature_flag('item', core.models.FeatureFlagUpdate(enabled=True), None),
+            lambda: routes.feature_flags.delete_feature_flag('item', None),
+            lambda: routes.integrations.list_integrations('staffed', None),
+            lambda: routes.integrations.create_integration('staffed', core.models.IntegrationCreate(slug='x', name='X', type='api'), None),
+            lambda: routes.integrations.update_integration('item', core.models.IntegrationUpdate(name='Wrong'), None),
+            lambda: routes.integrations.delete_integration('item', None),
+            lambda: routes.audit_logs.list_audit_logs('staffed', None),
+            lambda: routes.control_center.get_control_center_overview(None, 'staffed'),
         ]
-        with patch.object(server, 'get_current_user', AsyncMock(return_value=self.actor)), patch.object(server, 'db', self.database):
+        with patch_shared('get_current_user', AsyncMock(return_value=self.actor)), patch_shared('db', self.database):
             for call in calls:
                 with self.subTest(route=call):
                     with self.assertRaises(HTTPException) as caught:
@@ -91,7 +98,7 @@ class MembershipRouteTests(unittest.IsolatedAsyncioTestCase):
         self.database.integrations.delete_one.assert_not_awaited()
 
     async def test_real_selected_owner_can_administer_and_inactive_membership_wins(self):
-        with patch.object(server, 'db', self.database):
+        with patch_shared('db', self.database):
             await server.require_business_admin_scope(self.actor, 'owned', permission='settings.write', owner_only=True)
             self.actor['pos_links']['owned']['status'] = 'inactive'
             with self.assertRaises(HTTPException):
@@ -99,7 +106,7 @@ class MembershipRouteTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_explicit_settings_revocation_applies_to_selected_manager(self):
         self.actor['pos_links']['staffed'] = {'role': 'manager', 'permissions': [], 'status': 'active'}
-        with patch.object(server, 'db', self.database):
+        with patch_shared('db', self.database):
             with self.assertRaises(HTTPException):
                 await server.require_business_admin_scope(self.actor, 'staffed', permission='settings.write')
             self.actor['pos_links']['staffed']['permissions'] = ['settings']
@@ -108,7 +115,7 @@ class MembershipRouteTests(unittest.IsolatedAsyncioTestCase):
                 await server.require_business_admin_scope(self.actor, 'staffed', permission='integrations.write', owner_only=True)
 
     async def test_platform_permissions_do_not_follow_tenant_management_defaults(self):
-        with patch.object(server, 'db', self.database):
+        with patch_shared('db', self.database):
             for role in ['platform_auditor', 'platform_finance', 'platform_security', 'platform_operations']:
                 with self.subTest(role=role), self.assertRaises(HTTPException):
                     await server.require_business_admin_scope({'role': role}, 'staffed', permission='integrations.write')
@@ -116,7 +123,7 @@ class MembershipRouteTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_suspended_business_cannot_enter_an_aggregate_read_scope(self):
         self.business['status'] = 'suspended'
-        with patch.object(server, 'db', self.database):
+        with patch_shared('db', self.database):
             with self.assertRaises(HTTPException) as caught:
                 await server.pos_business_filter(self.actor, 'staffed')
             self.assertEqual(caught.exception.status_code, 403)
@@ -128,7 +135,7 @@ class MembershipRouteTests(unittest.IsolatedAsyncioTestCase):
         users = SimpleNamespace(find_one=AsyncMock(return_value=target), delete_one=AsyncMock())
         self.database.users = users
         enqueue = AsyncMock()
-        with patch.multiple(server, get_current_user=AsyncMock(return_value=self.actor), db=self.database,
+        with patch_shared_multiple(get_current_user=AsyncMock(return_value=self.actor), db=self.database,
                             POS_CORE_API_BASE_URL='http://pos.test',
                             require_business_module_enabled=AsyncMock(),
                             pos_profile_updates=SimpleNamespace(enqueue=enqueue)):
@@ -138,7 +145,7 @@ class MembershipRouteTests(unittest.IsolatedAsyncioTestCase):
         users.delete_one.assert_not_awaited()
 
     async def test_tenant_cannot_create_unassigned_accounts(self):
-        with patch.object(server, 'get_current_user', AsyncMock(return_value=self.actor)):
+        with patch_shared('get_current_user', AsyncMock(return_value=self.actor)):
             with self.assertRaises(HTTPException) as caught:
                 await server.create_user(server.UserCreate(email='orphan@example.test', password='long-enough', name='Orphan', role='staff', business_ids=[]), None, Response())
         self.assertEqual(caught.exception.status_code, 403)

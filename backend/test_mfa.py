@@ -4,9 +4,13 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
 
 import mfa
+from testing_support import patch_shared
 
 with patch.dict(os.environ, {"MONGO_URL": "mongodb://127.0.0.1:27017", "DB_NAME": "admincore_mfa_tests"}):
     import server
+import routes.auth
+import core.security
+import core.models
 
 RFC_SECRET = "GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ"  # "12345678901234567890", the RFC 6238 test key
 
@@ -115,7 +119,7 @@ class MfaFlowTests(unittest.IsolatedAsyncioTestCase):
             login_attempts=FakeCollection(),
             audit_logs=SimpleNamespace(insert_one=AsyncMock()),
         )
-        self.patches = [patch.object(server, "db", self.db), patch.object(mfa.time, "time", side_effect=lambda: self.now)]
+        self.patches = [patch_shared("db", self.db), patch.object(mfa.time, "time", side_effect=lambda: self.now)]
         for p in self.patches:
             p.start()
             self.addCleanup(p.stop)
@@ -135,10 +139,10 @@ class MfaFlowTests(unittest.IsolatedAsyncioTestCase):
         return mfa._hotp(secret, int(when // 30))
 
     async def enroll(self):
-        access = server.create_access_token("u1", "root@x.com")
-        setup = await server.mfa_setup(self.request(token=access))
+        access = core.security.create_access_token("u1", "root@x.com")
+        setup = await routes.auth.mfa_setup(self.request(token=access))
         self.assertEqual(setup["otpauth_uri"].count("secret="), 1)
-        enabled = await server.mfa_enable(server.MfaCode(code=self.code_at(setup["secret"], self.now)), self.request(token=access))
+        enabled = await routes.auth.mfa_enable(routes.auth.MfaCode(code=self.code_at(setup["secret"], self.now)), self.request(token=access))
         self.assertTrue(enabled["enabled"])
         return setup["secret"], enabled["recovery_codes"], access
 
@@ -150,23 +154,23 @@ class MfaFlowTests(unittest.IsolatedAsyncioTestCase):
         self.assertNotIn("pending_secret_enc", stored)
 
     async def test_wrong_code_does_not_enable(self):
-        access = server.create_access_token("u1", "root@x.com")
-        await server.mfa_setup(self.request(token=access))
+        access = core.security.create_access_token("u1", "root@x.com")
+        await routes.auth.mfa_setup(self.request(token=access))
         with self.assertRaises(server.HTTPException) as raised:
-            await server.mfa_enable(server.MfaCode(code="000000"), self.request(token=access))
+            await routes.auth.mfa_enable(routes.auth.MfaCode(code="000000"), self.request(token=access))
         self.assertEqual(raised.exception.status_code, 400)
         self.assertFalse(self.db.user_mfa.docs[0]["enabled"])
 
     async def test_password_alone_does_not_start_a_session_once_enrolled(self):
         await self.enroll()
         response = server.Response()
-        result = await server.login(server.LoginRequest(email="root@x.com", password="correct-horse-battery"), self.request("/api/auth/login"), response)
+        result = await routes.auth.login(core.models.LoginRequest(email="root@x.com", password="correct-horse-battery"), self.request("/api/auth/login"), response)
         self.assertTrue(result["mfa_required"])
         self.assertNotIn("access_token", result)
         self.assertNotIn("set-cookie", {k.lower() for k in response.headers})
 
     async def test_mfa_token_cannot_be_used_as_an_access_token(self):
-        mfa_token = server.create_mfa_token("u1", "root@x.com")
+        mfa_token = core.security.create_mfa_token("u1", "root@x.com")
         with self.assertRaises(server.HTTPException) as raised:
             await server.get_current_user(self.request("/api/businesses", token=mfa_token))
         self.assertEqual(raised.exception.status_code, 401)
@@ -174,22 +178,22 @@ class MfaFlowTests(unittest.IsolatedAsyncioTestCase):
     async def test_full_login_with_second_factor_then_replay_is_refused(self):
         secret, _, _ = await self.enroll()
         self.now += 60  # a later time step than the one consumed while enrolling
-        mfa_token = server.create_mfa_token("u1", "root@x.com")
+        mfa_token = core.security.create_mfa_token("u1", "root@x.com")
         code = self.code_at(secret, self.now)
         response = server.Response()
-        result = await server.mfa_verify(server.MfaVerifyRequest(mfa_token=mfa_token, code=code), self.request("/api/auth/mfa/verify"), response)
+        result = await routes.auth.mfa_verify(routes.auth.MfaVerifyRequest(mfa_token=mfa_token, code=code), self.request("/api/auth/mfa/verify"), response)
         self.assertEqual(result["user"]["id"], "u1")
         self.assertTrue(self.session_cookie_set(response))
         self.assertNotIn("access_token", result, "tokens stay in httpOnly cookies, not in the JSON body")
         with self.assertRaises(server.HTTPException) as replay:
-            await server.mfa_verify(server.MfaVerifyRequest(mfa_token=mfa_token, code=code), self.request("/api/auth/mfa/verify"), server.Response())
+            await routes.auth.mfa_verify(routes.auth.MfaVerifyRequest(mfa_token=mfa_token, code=code), self.request("/api/auth/mfa/verify"), server.Response())
         self.assertEqual(replay.exception.status_code, 401)
 
     async def test_recovery_code_logs_in_once(self):
         _, recovery, _ = await self.enroll()
-        mfa_token = server.create_mfa_token("u1", "root@x.com")
+        mfa_token = core.security.create_mfa_token("u1", "root@x.com")
         response = server.Response()
-        verify = lambda: server.mfa_verify(server.MfaVerifyRequest(mfa_token=mfa_token, code=recovery[0]), self.request("/api/auth/mfa/verify"), response)
+        verify = lambda: routes.auth.mfa_verify(routes.auth.MfaVerifyRequest(mfa_token=mfa_token, code=recovery[0]), self.request("/api/auth/mfa/verify"), response)
         self.assertEqual((await verify())["user"]["id"], "u1")
         self.assertTrue(self.session_cookie_set(response))
         with self.assertRaises(server.HTTPException):
@@ -197,8 +201,8 @@ class MfaFlowTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_brute_forcing_the_code_locks_the_account_out(self):
         await self.enroll()
-        mfa_token = server.create_mfa_token("u1", "root@x.com")
-        attempt = lambda code: server.mfa_verify(server.MfaVerifyRequest(mfa_token=mfa_token, code=code), self.request("/api/auth/mfa/verify"), server.Response())
+        mfa_token = core.security.create_mfa_token("u1", "root@x.com")
+        attempt = lambda code: routes.auth.mfa_verify(routes.auth.MfaVerifyRequest(mfa_token=mfa_token, code=code), self.request("/api/auth/mfa/verify"), server.Response())
         for _ in range(5):
             with self.assertRaises(server.HTTPException) as raised:
                 await attempt("000000")
@@ -210,9 +214,9 @@ class MfaFlowTests(unittest.IsolatedAsyncioTestCase):
     async def test_disable_needs_password_and_code(self):
         secret, recovery, access = await self.enroll()
         with self.assertRaises(server.HTTPException):
-            await server.mfa_disable(server.MfaDisable(password="wrong", code=recovery[0]), self.request(token=access))
+            await routes.auth.mfa_disable(routes.auth.MfaDisable(password="wrong", code=recovery[0]), self.request(token=access))
         self.assertTrue(self.db.user_mfa.docs)
-        result = await server.mfa_disable(server.MfaDisable(password="correct-horse-battery", code=recovery[1]), self.request(token=access))
+        result = await routes.auth.mfa_disable(routes.auth.MfaDisable(password="correct-horse-battery", code=recovery[1]), self.request(token=access))
         self.assertFalse(result["enabled"])
         self.assertFalse(self.db.user_mfa.docs)
 
@@ -220,11 +224,11 @@ class MfaFlowTests(unittest.IsolatedAsyncioTestCase):
         _, recovery, access = await self.enroll()
         with patch.dict(os.environ, {"REQUIRE_PLATFORM_MFA": "true"}):
             with self.assertRaises(server.HTTPException) as raised:
-                await server.mfa_disable(server.MfaDisable(password="correct-horse-battery", code=recovery[0]), self.request(token=access))
+                await routes.auth.mfa_disable(routes.auth.MfaDisable(password="correct-horse-battery", code=recovery[0]), self.request(token=access))
         self.assertEqual(raised.exception.status_code, 403)
 
     async def test_mandatory_mfa_blocks_unenrolled_platform_staff_except_enrollment(self):
-        access = server.create_access_token("u1", "root@x.com")
+        access = core.security.create_access_token("u1", "root@x.com")
         with patch.dict(os.environ, {"REQUIRE_PLATFORM_MFA": "true"}):
             with self.assertRaises(server.HTTPException) as raised:
                 await server.get_current_user(self.request("/api/businesses", token=access))
@@ -234,7 +238,7 @@ class MfaFlowTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_mandatory_mfa_ignores_tenant_users(self):
         self.user["role"] = "manager"
-        access = server.create_access_token("u1", "root@x.com")
+        access = core.security.create_access_token("u1", "root@x.com")
         with patch.dict(os.environ, {"REQUIRE_PLATFORM_MFA": "true"}):
             self.assertEqual((await server.get_current_user(self.request("/api/businesses", token=access)))["id"], "u1")
 

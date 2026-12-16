@@ -3,6 +3,7 @@ from datetime import datetime, timezone
 from bson import ObjectId
 
 import server
+import core.entitlements
 
 
 async def make_business(plan_slug: str):
@@ -34,14 +35,14 @@ async def main():
     business_id = await make_business("starter")
     other_business_id = await make_business("free")
     try:
-        assert await server.has_feature(business_id, "kot.basic") is True
-        assert await server.has_feature(business_id, "kot.advanced") is False
-        assert await server.has_feature(other_business_id, "inventory.basic") is False
+        assert await core.entitlements.has_feature(business_id, "kot.basic") is True
+        assert await core.entitlements.has_feature(business_id, "kot.advanced") is False
+        assert await core.entitlements.has_feature(other_business_id, "inventory.basic") is False
         await server.db.subscriptions.update_one(
             {"business_id": other_business_id},
             {"$set": {"plan_id": "stale-plan-id", "plan_slug": "free"}},
         )
-        assert await server.has_feature(other_business_id, "billing.basic") is True
+        assert await core.entitlements.has_feature(other_business_id, "billing.basic") is True
 
         free_inventory_module = await server.ensure_business_module_row(other_business_id, "inventory")
         assert free_inventory_module["enabled"] is False
@@ -62,11 +63,11 @@ async def main():
 
         addon = await server.db.addon_catalog.find_one({"code": "advanced_qr_ordering"}, {"_id": 0})
         await server.db.business_addons.insert_one({"id": str(ObjectId()), "business_id": business_id, "addon_id": addon["id"], "addon_code": addon["code"], "quantity": 1, "status": "active"})
-        assert await server.has_feature(business_id, "qr.analytics") is True
-        assert await server.get_limit(business_id, "qr_codes.max") == 600
+        assert await core.entitlements.has_feature(business_id, "qr.analytics") is True
+        assert await core.entitlements.get_limit(business_id, "qr_codes.max") == 600
 
         await server.db.business_entitlement_overrides.insert_one({"id": str(ObjectId()), "business_id": business_id, "feature_code": "integrations.api", "enabled": True})
-        assert await server.has_feature(business_id, "integrations.api") is True
+        assert await core.entitlements.has_feature(business_id, "integrations.api") is True
 
         await server.db.business_modules.update_one({"business_id": business_id, "module_slug": "kitchen"}, {"$set": {"enabled": False}}, upsert=True)
         try:

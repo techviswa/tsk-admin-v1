@@ -6,6 +6,7 @@ from unittest.mock import AsyncMock, Mock, patch
 
 from fastapi import HTTPException
 from business_assignments import recover_business_assignments
+from testing_support import patch_shared
 
 with patch.dict(os.environ, {"MONGO_URL": "mongodb://127.0.0.1:27017", "DB_NAME": "assignment_tests"}):
     import server
@@ -27,7 +28,7 @@ class AssignmentRecoveryTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(changes["business_ids"], ["live", "unknown"])
         self.assertEqual(targets, ["live"])
         self.assertEqual(self.existing, before)
-        with patch.object(server, "db", self.db):
+        with patch_shared("db", self.db):
             with self.assertRaises(HTTPException) as raised:
                 await server.validate_client_business_ids({"role": "platform_admin"}, changes["business_ids"])
         self.assertEqual(raised.exception.status_code, 400)
@@ -67,11 +68,11 @@ class UserSaveRecoveryTests(unittest.IsolatedAsyncioTestCase):
         existing = {"id": "u", "email": "u@example.test", "role": "business_owner", "business_ids": ["deleted", "live"]}
         db = SimpleNamespace(users=SimpleNamespace(find_one=AsyncMock(return_value=existing)),
                              businesses=collection([{"id": "live"}]))
-        with patch.object(server, "db", db), patch.object(server, "get_current_user", AsyncMock(return_value=actor)), \
-             patch.object(server, "validate_business_access_many", AsyncMock()) as access, \
-             patch.object(server, "require_business_management", AsyncMock()), \
-             patch.object(server, "require_business_module_enabled", AsyncMock()), \
-             patch.object(server, "POS_CORE_API_BASE_URL", "https://pos.invalid"), \
+        with patch_shared("db", db), patch_shared("get_current_user", AsyncMock(return_value=actor)), \
+             patch_shared("validate_business_access_many", AsyncMock()) as access, \
+             patch_shared("require_business_management", AsyncMock()), \
+             patch_shared("require_business_module_enabled", AsyncMock()), \
+             patch_shared("POS_CORE_API_BASE_URL", "https://pos.invalid"), \
              patch.object(server.pos_profile_updates, "enqueue", AsyncMock()) as queue:
             response = server.Response()
             await server.update_user("u", server.UserUpdate(name="New name", business_ids=["deleted", "live"]), None, response)
@@ -87,10 +88,10 @@ class UserSaveRecoveryTests(unittest.IsolatedAsyncioTestCase):
         db = SimpleNamespace(users=SimpleNamespace(find_one=AsyncMock(return_value=target)),
                              businesses=collection([{"id": "live"}]),
                              pos_profile_jobs=SimpleNamespace(find_one=AsyncMock(return_value=None)))
-        with patch.object(server, "db", db), patch.object(server, "get_current_user", AsyncMock(return_value=actor)), \
-             patch.object(server, "validate_business_access", AsyncMock()) as access, \
-             patch.object(server, "require_business_module_enabled", AsyncMock()), \
-             patch.object(server, "POS_CORE_API_BASE_URL", "https://pos.invalid"), \
+        with patch_shared("db", db), patch_shared("get_current_user", AsyncMock(return_value=actor)), \
+             patch_shared("validate_business_access", AsyncMock()) as access, \
+             patch_shared("require_business_module_enabled", AsyncMock()), \
+             patch_shared("POS_CORE_API_BASE_URL", "https://pos.invalid"), \
              patch.object(server.pos_profile_updates, "enqueue", AsyncMock(return_value={"status": "pending"})) as queue:
             await server.sync_user_to_pos("u", None)
         self.assertEqual(queue.call_args.args[1], {"business_ids": ["live"]})
@@ -100,20 +101,20 @@ class UserSaveRecoveryTests(unittest.IsolatedAsyncioTestCase):
 
 class ManualSyncQueueTests(unittest.IsolatedAsyncioTestCase):
     async def test_manual_sync_queues_without_contacting_rate_limited_pos(self):
-        with patch.object(server, "get_pos_bridge_request_user", AsyncMock(return_value={"role": "platform_admin"})), \
-             patch.object(server, "validate_pos_admin_business", AsyncMock()), \
-             patch.object(server, "require_pos_bridge_access", AsyncMock()), \
-             patch.object(server, "pos_read_filter", AsyncMock(return_value={})), \
-             patch.object(server, "pos_headers_for_admin_business", AsyncMock()), \
+        with patch_shared("get_pos_bridge_request_user", AsyncMock(return_value={"role": "platform_admin"})), \
+             patch_shared("validate_pos_admin_business", AsyncMock()), \
+             patch_shared("require_pos_bridge_access", AsyncMock()), \
+             patch_shared("pos_read_filter", AsyncMock(return_value={})), \
+             patch_shared("pos_headers_for_admin_business", AsyncMock()), \
              patch.object(server.pos_sync_worker, "enqueue_snapshot", AsyncMock(return_value={"id": "snapshot"})) as queue, \
-             patch.object(server, "pos_bridge_request", AsyncMock()) as outgoing:
+             patch_shared("pos_bridge_request", AsyncMock()) as outgoing:
             result = await server.queue_pos_bridge_resource("products", None, "live")
         self.assertEqual(result["status"], "queued")
         queue.assert_awaited_once_with("products", "live", priority=100)
         outgoing.assert_not_awaited()
 
     async def test_manual_sync_requires_a_business(self):
-        with patch.object(server, "get_pos_bridge_request_user", AsyncMock(return_value={"role": "platform_admin"})), \
+        with patch_shared("get_pos_bridge_request_user", AsyncMock(return_value={"role": "platform_admin"})), \
              patch.object(server.pos_sync_worker, "enqueue_snapshot", AsyncMock()) as queue:
             with self.assertRaises(HTTPException) as raised:
                 await server.queue_pos_bridge_resource("products", None, None)
@@ -121,8 +122,8 @@ class ManualSyncQueueTests(unittest.IsolatedAsyncioTestCase):
         queue.assert_not_awaited()
 
     async def test_manual_sync_rejects_other_tenant_before_queueing(self):
-        with patch.object(server, "get_pos_bridge_request_user", AsyncMock(return_value={"role": "business_owner"})), \
-             patch.object(server, "validate_pos_admin_business", AsyncMock(side_effect=HTTPException(403, "Access denied"))), \
+        with patch_shared("get_pos_bridge_request_user", AsyncMock(return_value={"role": "business_owner"})), \
+             patch_shared("validate_pos_admin_business", AsyncMock(side_effect=HTTPException(403, "Access denied"))), \
              patch.object(server.pos_sync_worker, "enqueue_snapshot", AsyncMock()) as queue:
             with self.assertRaises(HTTPException):
                 await server.queue_pos_bridge_resource("products", None, "other")
@@ -142,9 +143,9 @@ class BusinessDeletionTests(unittest.IsolatedAsyncioTestCase):
             setattr(self.db, name, SimpleNamespace(delete_many=AsyncMock()))
 
     async def delete(self):
-        with patch.object(server, "db", self.db), \
-             patch.object(server, "get_current_user", AsyncMock(return_value={"role": "platform_admin", "id": "a", "email": "a@example.test"})), \
-             patch.object(server, "create_audit_log", AsyncMock()):
+        with patch_shared("db", self.db), \
+             patch_shared("get_current_user", AsyncMock(return_value={"role": "platform_admin", "id": "a", "email": "a@example.test"})), \
+             patch_shared("create_audit_log", AsyncMock()):
             return await server.delete_business("b", None)
 
     async def test_unlinked_deletion_removes_memberships_and_revokes_sessions(self):
