@@ -104,7 +104,10 @@ frontend/src/            AdminCore console (React)
   App.js                 Page routes
   pages/                 One file per screen
   components/layout/     Sidebar, top bar, search (Ctrl+K), shortcuts
+  components/pos-admin/  Pieces of the POS records screen (summary, filters, table, side panel)
   components/ui/         Shared building blocks (buttons, tables, dialogs) — shadcn/ui
+  hooks/                 Reusable data loaders (e.g. usePosAdminReport)
+  lib/posAdminRecords.js POS record areas: titles, columns, record <-> form conversion
   lib/navigation.js      The sidebar menu: every page and its group
   lib/posOperations.js   POS areas: columns, help text, status badges
   lib/wording.js         Plain-language labels for statuses and activity
