@@ -6,6 +6,9 @@ separate repository (`techviswa/pos_v1`); the two talk through an authenticated 
 
 | Part | Technology | Hosted on |
 | --- | --- | --- |
+**New here? Start with [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)** — the system map: what each part does,
+how AdminCore and the POS talk, and where to change what.
+
 | API (`backend/`) | Python 3.14, FastAPI, MongoDB (Motor) | Render, service `tsk-admin-v1` |
 | Web console (`frontend/`) | React 19 (Create React App + craco), Tailwind, shadcn/ui | Vercel; `/api` is forwarded to Render |
 

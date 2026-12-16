@@ -57,3 +57,6 @@ test_reports/
 *.pack
 *.deb
 *.dylib
+
+# Old local files moved out of the way (never committed)
+archive/
