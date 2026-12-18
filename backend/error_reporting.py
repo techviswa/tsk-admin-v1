@@ -62,9 +62,18 @@ def init_error_reporting(environ=os.environ) -> bool:
         dsn=dsn,
         environment=environ.get("SENTRY_ENVIRONMENT") or environ.get("ENVIRONMENT") or "production",
         release=environ.get("SENTRY_RELEASE") or environ.get("RENDER_GIT_COMMIT") or None,
-        send_default_pii=False,
-        include_local_variables=False,
-        include_source_context=False,
+        # sentry-sdk 3 replaced send_default_pii / include_local_variables / include_source_context with
+        # data_collection. Collect nothing personal; scrub_event below removes anything that slips through.
+        data_collection={
+            "user_info": False,
+            "cookies": {"mode": "off"},
+            "http_headers": {"request": {"mode": "off"}},
+            "http_bodies": [],
+            "url_query_params": {"mode": "off"},
+            "database_query_data": False,
+            "stack_frame_variables": False,
+            "frame_context_lines": 0,
+        },
         max_request_body_size="never",
         traces_sample_rate=0,
         before_send=scrub_event,
