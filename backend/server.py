@@ -162,6 +162,15 @@ async def readiness_check():
         raise HTTPException(status_code=503, detail="Database is not ready")
     return {"ready": True}
 
+@api_router.post('/operations/sentry-test')
+async def sentry_test_error(request: Request):
+    """Super admins only: crash on purpose so the error-alert chain (Sentry) can be checked end to end."""
+    user = await get_current_user(request)
+    require_platform_permission(user, 'monitoring.test')  # only the Super admin role ('*') has this
+    # A short code, not a timestamp: the privacy filter would turn a long number into "[number]".
+    raise RuntimeError(f"Sentry test error {uuid.uuid4().hex[:6]}")
+
+
 @api_router.get('/operations/health')
 async def operations_health(request: Request):
     user = await get_current_user(request)
