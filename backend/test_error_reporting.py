@@ -35,6 +35,19 @@ class ErrorReportingTests(unittest.TestCase):
     def test_off_without_dsn(self):
         self.assertFalse(error_reporting.init_error_reporting({}))
 
+    def test_starts_with_a_dsn_using_the_installed_sdk(self):
+        # Guards against options the installed sentry-sdk no longer accepts (this stopped a deploy once).
+        import sentry_sdk
+        try:
+            self.assertTrue(error_reporting.init_error_reporting({"SENTRY_DSN": "https://public@o0.ingest.sentry.io/0", "ENVIRONMENT": "test"}))
+            client = sentry_sdk.get_client()
+            self.assertTrue(client.is_active())
+            self.assertEqual(client.options["data_collection"]["user_info"], False)
+            self.assertIs(client.options["before_send"], error_reporting.scrub_event)
+        finally:
+            sentry_sdk.get_client().close(timeout=0)
+            sentry_sdk.init()
+
 
 if __name__ == "__main__":
     unittest.main()
