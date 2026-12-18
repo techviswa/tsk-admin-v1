@@ -57,9 +57,15 @@ def init_error_reporting(environ=os.environ) -> bool:
     dsn = (environ.get("SENTRY_DSN") or "").strip()
     if not dsn:
         return False
+    import logging
     import sentry_sdk
+    from sentry_sdk.integrations.logging import LoggingIntegration
     sentry_sdk.init(
         dsn=dsn,
+        # The API answers crashes with a clean 500 and logs them (request_hygiene in server.py), and background
+        # workers log their failures too. sentry-sdk 3 no longer turns error logs into events by default, so
+        # without this nothing would be reported.
+        integrations=[LoggingIntegration(event_level=logging.ERROR)],
         environment=environ.get("SENTRY_ENVIRONMENT") or environ.get("ENVIRONMENT") or "production",
         release=environ.get("SENTRY_RELEASE") or environ.get("RENDER_GIT_COMMIT") or None,
         # sentry-sdk 3 replaced send_default_pii / include_local_variables / include_source_context with
