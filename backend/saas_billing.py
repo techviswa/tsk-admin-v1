@@ -111,6 +111,9 @@ class RazorpayClient:
     def create_subscription(self, payload):
         return self.request("POST", "/subscriptions", payload)
 
+    def get_subscription(self, subscription_id: str):
+        return self.request("GET", f"/subscriptions/{subscription_id}")
+
     def list_subscriptions(self, count: int = 1):
         return self.request("GET", f"/subscriptions?count={count}")
 
@@ -233,6 +236,24 @@ class SaasBilling:
         await self.record_event(business_id, "CANCELLATION_REQUESTED", actor, {"effective": sub.get("current_period_end")})
         await self.audit(business_id, actor.get("id"), actor.get("email"), "cancellation_requested", "subscription", sub["id"], {})
         return {"cancel_at_period_end": True, "current_period_end": sub.get("current_period_end")}
+
+    async def stop_charging(self, sub: dict):
+        """Staff ended this subscription: stop the automatic payment now, and close any unpaid payment link.
+
+        Raises BillingError unless Razorpay confirms, so nobody is recorded as cancelled while still being charged.
+        Safe to repeat: a Razorpay subscription that has already ended counts as stopped.
+        """
+        active = sub.get("billing_provider_id") if sub.get("billing_provider") == "razorpay" else None
+        pending = (sub.get("pending_checkout") or {}).get("razorpay_subscription_id")
+        for rz_id in dict.fromkeys(filter(None, (active, pending))):
+            try:
+                await self.run(self.client().cancel_subscription, rz_id, False)
+            except BillingError as exc:
+                if exc.code != "RAZORPAY_ERROR" or exc.retryable:
+                    raise
+                current = await self.run(self.client().get_subscription, rz_id)
+                if current.get("status") not in ("cancelled", "completed", "expired"):
+                    raise
 
     # ------------------------------------------------------------------ webhooks
     async def handle_webhook(self, raw_body: bytes, signature: str, event_id: str, body: dict) -> int:
