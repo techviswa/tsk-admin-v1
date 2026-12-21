@@ -1828,6 +1828,9 @@ async def update_subscription(sub_id: str, data: SubscriptionUpdate, request: Re
     status_changed = "status" in update_data and update_data["status"] != sub.get("status")
     plan_changed = plan is not None and plan["id"] != sub.get("plan_id")
     period_end = update_data.get("current_period_end", sub.get("current_period_end"))
+    if status_changed and update_data["status"] in ("cancelled", "expired"):
+        await stop_automatic_payment(sub)
+        update_data["pending_checkout"] = None
     # Tell the customer application first; only record what the POS actually accepted.
     if plan_changed:
         await push_admin_plan_to_pos(sub["business_id"], update_data.get("status", sub.get("status")), period_end, plan["slug"])
@@ -1855,8 +1858,9 @@ async def cancel_subscription(sub_id: str, request: Request):
     if sub.get("status") == "cancelled":
         return {"message": "Subscription already cancelled"}
     now_ts = datetime.now(timezone.utc).isoformat()
+    await stop_automatic_payment(sub)
     await push_subscription_status_to_pos(sub["business_id"], "cancelled", sub.get("current_period_end"))
-    await db.subscriptions.update_one({"id": sub_id}, {"$set": {"status": "cancelled", "cancelled_at": now_ts, "updated_at": now_ts}})
+    await db.subscriptions.update_one({"id": sub_id}, {"$set": {"status": "cancelled", "cancelled_at": now_ts, "pending_checkout": None, "updated_at": now_ts}})
     await record_subscription_event(sub["business_id"], "SUBSCRIPTION_CANCELLED", user, {})
     await create_audit_log(sub["business_id"], user["id"], user["email"], "cancelled", "subscription", sub_id, {"before": {"status": sub.get("status")}})
     return {"message": "Subscription cancelled"}
@@ -1872,6 +1876,15 @@ saas_billing_service = saas_billing.SaasBilling(
 
 def billing_http_error(exc: "saas_billing.BillingError") -> HTTPException:
     return HTTPException(status_code=exc.status, detail={"code": exc.code, "message": exc.message})
+
+
+async def stop_automatic_payment(sub: dict):
+    """Must succeed before a subscription is recorded as ended; otherwise Razorpay keeps charging the customer."""
+    try:
+        await saas_billing_service.stop_charging(sub)
+    except saas_billing.BillingError as exc:
+        raise HTTPException(status_code=exc.status, detail={"code": exc.code,
+                            "message": f"The automatic payment could not be stopped, so nothing was changed. {exc.message}"}) from exc
 
 
 async def bridge_json_body(request: Request) -> dict:
@@ -3337,9 +3350,14 @@ async def push_billing_state_to_pos(business_id: str, new_subscription_status: s
     if plan_slug and saas_billing.PLAN_TO_POS.get(plan_slug):
         payload["plan"] = saas_billing.PLAN_TO_POS[plan_slug]
     try:
-        return await pos_core_session_request("PUT", f"admincore/tenants/{business['pos_external_id']}/subscription", json=payload, extra_headers=headers, use_login=False)
+        result = await pos_core_session_request("PUT", f"admincore/tenants/{business['pos_external_id']}/subscription", json=payload, extra_headers=headers, use_login=False)
     except HTTPException as exc:
         raise HTTPException(status_code=502, detail={"code": "POS_TENANT_STATE_NOT_APPLIED", "message": "The POS did not accept the change.", "cause": compact_bridge_error_detail(exc.detail)}) from exc
+    if payload.get("plan"):
+        # Setting a plan makes the POS fall back to that plan's own limits. Forget what was applied before, so
+        # reconcile_pos_entitlements sends this business's real features and limits again (within 30 seconds).
+        await db.businesses.update_one({"id": business_id}, {"$unset": {"pos_entitlements_applied": ""}})
+    return result
 
 async def push_admin_plan_to_pos(business_id: str, subscription_status: str, period_end: Optional[str], plan_slug: str):
     """An administrator's plan choice: the POS must receive the plan itself, not only the subscription status."""
