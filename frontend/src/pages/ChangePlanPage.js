@@ -34,13 +34,15 @@ export default function ChangePlanPage() {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [delivery, setDelivery] = useState(null);
+  const [payment, setPayment] = useState(null);
+  const [copied, setCopied] = useState(false);
   const timer = useRef(null);
 
   useEffect(() => {
     api.get('/plans').then(({ data }) => setPlans((data || []).filter(p => p.is_active !== false && p.status !== 'archived'))).catch(() => setPlans([]));
     return () => clearInterval(timer.current);
   }, []);
-  useEffect(() => { setStep(0); setPreview(null); setPlanId(''); setDelivery(null); setError(''); }, [businessId]);
+  useEffect(() => { setStep(0); setPreview(null); setPlanId(''); setDelivery(null); setPayment(null); setError(''); }, [businessId]);
 
   const loadPreview = async () => {
     setBusy(true); setError('');
@@ -78,10 +80,27 @@ export default function ChangePlanPage() {
     } catch (err) { setError(formatApiError(err)); } finally { setBusy(false); }
   };
 
+  // Someone who pays automatically moves over by paying for the new plan; until then nothing changes.
+  const createPaymentLink = async () => {
+    setBusy(true); setError(''); setCopied(false);
+    try {
+      const { data } = await api.post('/billing/checkout', { business_id: businessId, plan_slug: preview.target_plan.slug, billing_cycle: cycle });
+      setPayment(data);
+      setStep(2);
+    } catch (err) { setError(formatApiError(err)); } finally { setBusy(false); }
+  };
+  const copyLink = async () => {
+    try { await navigator.clipboard.writeText(payment.short_url); setCopied(true); } catch { setCopied(false); }
+  };
+
   if (!canChange) {
     return <Card><CardContent className="p-8 text-sm text-zinc-600">Only Taskoora staff who manage subscriptions can change plans.</CardContent></Card>;
   }
   const target = plans.find(p => p.id === planId);
+  const autoPay = Boolean(preview?.subscription?.auto_pay);
+  const samePlan = Boolean(preview) && preview.current_plan?.id === preview.target_plan.id;
+  const sameDeal = samePlan && preview.subscription?.billing_cycle === cycle;
+  const payable = Number(target?.pricing?.[cycle]) > 0;
 
   return (
     <div className="max-w-3xl space-y-6" data-testid="change-plan-page">
@@ -130,7 +149,14 @@ export default function ChangePlanPage() {
               <ArrowRight className="h-4 w-4 text-zinc-400" />
               <span className="rounded-md bg-blue-50 text-blue-900 px-2 py-1 font-medium">{preview.target_plan.name} · {price(target, cycle)}</span>
             </div>
-            {preview.current_plan?.id === preview.target_plan.id && <p className="text-sm text-zinc-600">This is already the business's plan. Confirming only changes the billing to {cycle}.</p>}
+            {autoPay && (
+              <p className="rounded-md border border-blue-200 bg-blue-50 p-3 text-sm text-blue-900" data-testid="auto-pay-info">
+                {sameDeal ? 'This customer already pays for this plan automatically. There is nothing to change.'
+                  : !payable ? 'This customer pays automatically, and this plan has no online price. Cancel their subscription first, then give them this plan.'
+                    : `This customer pays automatically. They get a payment link for the new price, and the plan switches when they pay. The old automatic payment then stops. The new period starts on that day, and unused days on the old plan are not refunded automatically.`}
+              </p>
+            )}
+            {samePlan && !autoPay && <p className="text-sm text-zinc-600">This is already the business's plan. Confirming only changes the billing to {cycle}.</p>}
             <div className="grid gap-4 sm:grid-cols-2">
               <div>
                 <p className="text-sm font-medium text-emerald-800 mb-1">Gains in the POS</p>
@@ -153,12 +179,26 @@ export default function ChangePlanPage() {
           </CardContent></Card>
           <div className="flex justify-between">
             <Button variant="outline" onClick={() => setStep(0)}>Back</Button>
-            <Button onClick={confirm} disabled={busy || (!preview.available_in_pos && preview.pos_linked)} className="bg-blue-600 hover:bg-blue-700" data-testid="confirm-plan">{busy ? 'Switching…' : `Switch to ${preview.target_plan.name}`}</Button>
+            {autoPay
+              ? <Button onClick={createPaymentLink} disabled={busy || sameDeal || !payable || (!preview.available_in_pos && preview.pos_linked)} className="bg-blue-600 hover:bg-blue-700" data-testid="create-payment-link">{busy ? 'Creating link…' : 'Create payment link'}</Button>
+              : <Button onClick={confirm} disabled={busy || (!preview.available_in_pos && preview.pos_linked)} className="bg-blue-600 hover:bg-blue-700" data-testid="confirm-plan">{busy ? 'Switching…' : `Switch to ${preview.target_plan.name}`}</Button>}
           </div>
         </>
       )}
 
-      {businessId && step === 2 && (
+      {businessId && step === 2 && payment && (
+        <Card className="shadow-sm"><CardContent className="p-6 space-y-3" data-testid="payment-link">
+          <p className="flex items-center gap-2 font-medium text-zinc-900"><CheckCircle2 className="h-5 w-5 text-emerald-600" />Payment link ready for {preview?.target_plan.name}</p>
+          <p className="text-sm text-zinc-700">Send this link to the owner. Their current plan stays as it is until they pay.</p>
+          <p className="rounded-md border bg-zinc-50 p-3 text-sm break-all"><a href={payment.short_url} target="_blank" rel="noreferrer" className="text-blue-700 underline">{payment.short_url}</a></p>
+          <div className="flex gap-2 pt-2">
+            <Button onClick={copyLink} className="bg-blue-600 hover:bg-blue-700">{copied ? 'Copied' : 'Copy link'}</Button>
+            <Button variant="outline" asChild><Link to="/subscriptions">Back to Subscriptions</Link></Button>
+          </div>
+        </CardContent></Card>
+      )}
+
+      {businessId && step === 2 && !payment && (
         <Card className="shadow-sm"><CardContent className="p-6 space-y-3">
           <p className="flex items-center gap-2 font-medium text-zinc-900"><CheckCircle2 className="h-5 w-5 text-emerald-600" />Plan changed to {preview?.target_plan.name}</p>
           {delivery && <p className="flex items-center gap-2 text-sm text-zinc-700">{delivery.state === 'done' ? <CheckCircle2 className="h-4 w-4 text-emerald-600" /> : <Loader2 className="h-4 w-4 animate-spin text-blue-600" />}{delivery.text}</p>}

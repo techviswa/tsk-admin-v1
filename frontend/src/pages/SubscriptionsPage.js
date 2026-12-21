@@ -325,18 +325,19 @@ export default function SubscriptionsPage() {
             </div>
             <div className="space-y-2">
               <Label>Plan</Label>
-              <Select value={form.plan_id} onValueChange={v => setForm({...form, plan_id: v})}>
+              {editingSub?.auto_pay && <p className="text-xs text-amber-800" data-testid="auto-pay-note">This customer pays automatically, so the plan and billing period can only change through a payment link. Use "Change plan…" for that.</p>}
+              <Select disabled={Boolean(editingSub?.auto_pay)} value={form.plan_id} onValueChange={v => setForm({...form, plan_id: v})}>
                 <SelectTrigger data-testid="sub-plan-select"><SelectValue placeholder="Select plan" /></SelectTrigger>
                 <SelectContent>
                   {plans.map(p => (
-                    <SelectItem key={p.id} value={p.id}>{p.name} — ${p.pricing?.monthly}/mo</SelectItem>
+                    <SelectItem key={p.id} value={p.id}>{p.name} — ₹{p.pricing?.monthly}/mo</SelectItem>
                   ))}
                 </SelectContent>
               </Select>
             </div>
             <div className="space-y-2">
               <Label>Billing</Label>
-              <Select value={form.billing_cycle} onValueChange={v => setForm({...form, billing_cycle: v})}>
+              <Select disabled={Boolean(editingSub?.auto_pay)} value={form.billing_cycle} onValueChange={v => setForm({...form, billing_cycle: v})}>
                 <SelectTrigger data-testid="sub-cycle-select"><SelectValue /></SelectTrigger>
                 <SelectContent>
                   <SelectItem value="monthly">Monthly</SelectItem>

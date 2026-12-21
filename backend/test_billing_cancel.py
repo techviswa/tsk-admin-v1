@@ -59,7 +59,7 @@ class StaffCancelTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(razorpay.cancelled, [("sub_paid", False), ("sub_link", False)])
             self.push.assert_awaited_once()
             saved = self.db.subscriptions.update_one.await_args.args[1]["$set"]
-            self.assertEqual((saved["status"], saved["pending_checkout"]), ("cancelled", None))
+            self.assertEqual((saved["status"], saved["pending_checkout"], saved["billing_provider_id"]), ("cancelled", None, None))
 
     async def test_nothing_changes_when_razorpay_does_not_confirm(self):
         for error in (UNREACHABLE, REFUSED):
@@ -77,6 +77,40 @@ class StaffCancelTests(unittest.IsolatedAsyncioTestCase):
         razorpay = Razorpay(UNREACHABLE)
         await self.cancel({"id": "s1", "business_id": "b1", "status": "trial"}, razorpay)
         self.db.subscriptions.update_one.assert_awaited_once()
+
+
+class PlanChangeForPayingCustomerTests(unittest.IsolatedAsyncioTestCase):
+    async def change(self, sub, **fields):
+        db = SimpleNamespace(
+            subscriptions=SimpleNamespace(find_one=AsyncMock(return_value=sub), update_one=AsyncMock()),
+            plans=SimpleNamespace(find_one=AsyncMock(return_value={"id": fields.get("plan_id"), "slug": "pro"})),
+            businesses=SimpleNamespace(update_one=AsyncMock()))
+        self.push, self.save = AsyncMock(), db.subscriptions.update_one
+        with patch_shared_multiple(db=db, get_current_user=AsyncMock(return_value=ADMIN), validate_business_access=AsyncMock(),
+                                   push_admin_plan_to_pos=self.push, push_subscription_status_to_pos=AsyncMock(),
+                                   record_subscription_event=AsyncMock(), create_audit_log=AsyncMock()):
+            return await server.update_subscription("s1", server.SubscriptionUpdate(**fields), None)
+
+    async def test_plan_and_billing_period_need_a_payment_link(self):
+        for fields in ({"plan_id": "p-pro"}, {"billing_cycle": "yearly"}):
+            with self.assertRaises(HTTPException) as caught:
+                await self.change(paid(billing_cycle="monthly"), **fields)
+            self.assertEqual((caught.exception.status_code, caught.exception.detail["code"]), (409, "PAYMENT_LINK_REQUIRED"))
+            self.push.assert_not_awaited()
+            self.save.assert_not_awaited()
+
+    async def test_other_edits_still_work_with_the_same_plan_sent_along(self):
+        await self.change(paid(billing_cycle="monthly"), plan_id="p", billing_cycle="monthly", status="suspended")
+        self.save.assert_awaited_once()
+
+    async def test_customers_without_automatic_payment_change_directly(self):
+        for sub in ({"id": "s1", "business_id": "b1", "status": "active", "plan_id": "p"}, paid(status="cancelled")):
+            await self.change(sub, plan_id="p-pro")
+            self.push.assert_awaited_once()
+
+    async def test_switching_a_cancelled_customer_on_by_hand_is_not_automatic_payment(self):
+        await self.change(paid(status="cancelled"), status="active")
+        self.assertIsNone(self.save.await_args.args[1]["$set"]["billing_provider_id"])
 
 
 class PaidPlanLimitsTests(unittest.IsolatedAsyncioTestCase):

@@ -1760,6 +1760,7 @@ async def list_subscriptions(request: Request, business_id: Optional[str] = Quer
         sub["plan_name"] = plan["name"] if plan else "Unknown"
         sub["plan_slug"] = plan.get("slug", "") if plan else ""
         sub["plan_pricing"] = plan.get("pricing", {}) if plan else {}
+        sub["auto_pay"] = saas_billing.pays_automatically(sub)
     return subs
 
 async def record_subscription_event(business_id: str, event_type: str, user: dict, details: dict | None = None):
@@ -1827,10 +1828,18 @@ async def update_subscription(sub_id: str, data: SubscriptionUpdate, request: Re
             raise HTTPException(status_code=404, detail="Plan not found")
     status_changed = "status" in update_data and update_data["status"] != sub.get("status")
     plan_changed = plan is not None and plan["id"] != sub.get("plan_id")
+    cycle_changed = "billing_cycle" in update_data and update_data["billing_cycle"] != sub.get("billing_cycle")
+    ending = status_changed and update_data["status"] in ("cancelled", "expired")
+    if (plan_changed or cycle_changed) and not ending and saas_billing.pays_automatically(sub):
+        # Razorpay would keep charging the old price. A payment link moves them over once the new price is paid.
+        raise HTTPException(status_code=409, detail={"code": "PAYMENT_LINK_REQUIRED", "message":
+                            "This customer pays automatically. Send a payment link for the new plan from \"Change a plan\", or cancel the subscription first."})
     period_end = update_data.get("current_period_end", sub.get("current_period_end"))
-    if status_changed and update_data["status"] in ("cancelled", "expired"):
+    if ending:
         await stop_automatic_payment(sub)
-        update_data["pending_checkout"] = None
+        update_data.update(pending_checkout=None, billing_provider_id=None)
+    elif status_changed and sub.get("status") == "cancelled":
+        update_data["billing_provider_id"] = None  # switched back on by hand; the old automatic payment stays ended
     # Tell the customer application first; only record what the POS actually accepted.
     if plan_changed:
         await push_admin_plan_to_pos(sub["business_id"], update_data.get("status", sub.get("status")), period_end, plan["slug"])
@@ -1860,7 +1869,7 @@ async def cancel_subscription(sub_id: str, request: Request):
     now_ts = datetime.now(timezone.utc).isoformat()
     await stop_automatic_payment(sub)
     await push_subscription_status_to_pos(sub["business_id"], "cancelled", sub.get("current_period_end"))
-    await db.subscriptions.update_one({"id": sub_id}, {"$set": {"status": "cancelled", "cancelled_at": now_ts, "pending_checkout": None, "updated_at": now_ts}})
+    await db.subscriptions.update_one({"id": sub_id}, {"$set": {"status": "cancelled", "cancelled_at": now_ts, "pending_checkout": None, "billing_provider_id": None, "updated_at": now_ts}})
     await record_subscription_event(sub["business_id"], "SUBSCRIPTION_CANCELLED", user, {})
     await create_audit_log(sub["business_id"], user["id"], user["email"], "cancelled", "subscription", sub_id, {"before": {"status": sub.get("status")}})
     return {"message": "Subscription cancelled"}
@@ -2168,7 +2177,8 @@ async def preview_plan_change(business_id: str, request: Request, plan_id: str =
         "current_plan": {"id": current_plan["id"], "name": current_plan.get("name"), "slug": current_plan.get("slug")} if current_plan else None,
         "target_plan": {"id": target["id"], "name": target.get("name"), "slug": target.get("slug"), "pricing": target.get("pricing") or {},
                         "trial_days": target.get("trial_days") or 0},
-        "subscription": {"id": sub["id"], "status": sub.get("status"), "billing_cycle": sub.get("billing_cycle")} if sub else None,
+        "subscription": {"id": sub["id"], "status": sub.get("status"), "billing_cycle": sub.get("billing_cycle"),
+                         "auto_pay": saas_billing.pays_automatically(sub)} if sub else None,
         "pos_plan_before": before["plan"], "pos_plan_after": after["plan"],
         "gained": sorted(set(after["enabled_features"]) - set(before["enabled_features"])),
         "lost": sorted(set(before["enabled_features"]) - set(after["enabled_features"])),
