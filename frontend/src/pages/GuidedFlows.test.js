@@ -109,3 +109,25 @@ test('changing a plan shows gains and losses before anything is saved', async ()
   await click(button('Switch to Pro'));
   expect(api.put).toHaveBeenCalledWith('/subscriptions/s1', { plan_id: 'p2', billing_cycle: 'monthly' });
 });
+
+test('a customer who pays automatically gets a payment link instead of a direct switch', async () => {
+  const plans = [{ id: 'p2', name: 'Pro', slug: 'pro', pricing: { monthly: 2999 }, pos_plan: 'growth' }, { id: 'p3', name: 'Business', slug: 'business', pricing: { monthly: 0 }, pos_plan: 'enterprise' }];
+  api.get.mockImplementation((url, options) => Promise.resolve({ data: url === '/plans' ? plans
+    : { current_plan: { id: 'p1', name: 'Starter' }, target_plan: plans.find(p => p.id === options.params.plan_id), subscription: { id: 's1', status: 'active', billing_cycle: 'monthly', auto_pay: true },
+        gained: [], lost: [], kept: [], limits: [], overrides_kept: 0, addons_kept: 0, pos_linked: true, available_in_pos: true } }));
+  api.post.mockResolvedValue({ data: { short_url: 'https://rzp.io/rzp/abc' } });
+  await act(async () => root.render(<ChangePlanPage />));
+  await click(element.querySelectorAll('[role="radio"]')[1]);
+  await click(button('See what changes'));
+  expect(element.textContent).toContain('has no online price');
+  expect(button('Create payment link').disabled).toBe(true);
+  await click(button('Back'));
+  await click(element.querySelectorAll('[role="radio"]')[0]);
+  await click(button('See what changes'));
+  expect(button('Switch to Pro')).toBeUndefined();
+  await click(button('Create payment link'));
+  expect(api.post).toHaveBeenCalledWith('/billing/checkout', { business_id: 'b1', plan_slug: 'pro', billing_cycle: 'monthly' });
+  expect(api.put).not.toHaveBeenCalled();
+  expect(element.querySelector('[data-testid="payment-link"]').textContent).toContain('https://rzp.io/rzp/abc');
+  expect(element.textContent).not.toContain('Plan changed to');
+});

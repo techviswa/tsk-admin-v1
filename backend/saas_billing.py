@@ -121,6 +121,12 @@ class RazorpayClient:
         return self.request("POST", f"/subscriptions/{subscription_id}/cancel", {"cancel_at_cycle_end": 1 if at_cycle_end else 0})
 
 
+def pays_automatically(sub: dict | None) -> bool:
+    """Razorpay charges this customer every period, at the price of the plan they signed up for."""
+    sub = sub or {}
+    return bool(sub.get("billing_provider") == "razorpay" and sub.get("billing_provider_id")) and sub.get("status") not in ("cancelled", "expired")
+
+
 class SaasBilling:
     """`run` executes blocking Razorpay calls (server passes starlette's run_in_threadpool). `push_state(business_id,
     status, period_end, plan_slug)` tells the POS and raises if it did not accept the change."""
