@@ -158,7 +158,7 @@ class SaasBillingTests(unittest.IsolatedAsyncioTestCase):
         yearly = await self.billing.start_checkout("b1", "pro", "yearly", self.owner)
         self.assertFalse(yearly["reused"])
         self.assertIn(("cancel", "sub_2", False), self.razorpay.calls, "the abandoned checkout is cancelled")
-        self.assertEqual(self.db.plans.rows[1]["razorpay_plans"], {"monthly_249900": "plan_1", "yearly_2499000": "plan_3"})
+        self.assertEqual(self.db.plans.rows[1]["razorpay_plans"], {"test_monthly_249900": "plan_1", "test_yearly_2499000": "plan_3"})
         with self.assertRaises(saas_billing.BillingError) as ctx:
             await self.billing.start_checkout("b1", "free", "monthly", self.owner)
         self.assertEqual(ctx.exception.code, "PLAN_NOT_PAID")
