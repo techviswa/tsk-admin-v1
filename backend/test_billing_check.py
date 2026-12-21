@@ -1,5 +1,6 @@
 import json
 import unittest
+from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
 from fastapi import HTTPException
@@ -43,6 +44,30 @@ class BillingCheckTests(unittest.IsolatedAsyncioTestCase):
     async def test_missing_keys_do_not_crash(self):
         result = await service({}).check_connection()
         self.assertEqual((result["configured"], result["mode"], result["subscriptions_ok"]), (False, None, False))
+
+    async def test_live_keys_never_reuse_a_plan_created_with_test_keys(self):
+        created = []
+
+        class PlanClient:
+            def create_plan(self, payload):
+                created.append(payload)
+                return {"id": f"plan_{len(created)}"}
+
+        plan = {"id": "p1", "slug": "starter", "pricing": {"monthly": 999}}
+
+        class Plans:
+            async def update_one(self, _query, update):
+                for path, value in update["$set"].items():
+                    plan.setdefault("razorpay_plans", {})[path.split(".", 1)[1]] = value
+
+        db = SimpleNamespace(plans=Plans())
+
+        def billing(key_id):
+            return saas_billing.SaasBilling(db, None, None, None, None, run, client=PlanClient(), environ={**KEYS, "RAZORPAY_KEY_ID": key_id})
+
+        self.assertEqual(await billing("rzp_test_a").razorpay_plan_id(plan, "monthly"), "plan_1")
+        self.assertEqual(await billing("rzp_test_a").razorpay_plan_id(plan, "monthly"), "plan_1")
+        self.assertEqual(await billing("rzp_live_a").razorpay_plan_id(plan, "monthly"), "plan_2")
 
     async def test_restaurant_owners_cannot_use_it(self):
         with patch_shared("get_current_user", AsyncMock(return_value={"role": "business_owner"})):

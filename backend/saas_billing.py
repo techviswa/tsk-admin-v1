@@ -53,6 +53,12 @@ def billing_keys(environ=os.environ):
     }
 
 
+def billing_mode(environ=os.environ) -> str:
+    """Razorpay keeps test and live data apart; the key id says which side we are on."""
+    key_id = billing_keys(environ)["key_id"]
+    return "test" if key_id.startswith("rzp_test_") else "live" if key_id.startswith("rzp_live_") else "unknown"
+
+
 def billing_configured(environ=os.environ) -> bool:
     keys = billing_keys(environ)
     return bool(keys["key_id"] and keys["key_secret"] and keys["webhook_secret"])
@@ -143,8 +149,7 @@ class SaasBilling:
     async def check_connection(self) -> dict:
         """Read-only: are the keys set, test or live, accepted by Razorpay, and is Subscriptions available?"""
         key_id = billing_keys(self.environ)["key_id"]
-        mode = "test" if key_id.startswith("rzp_test_") else "live" if key_id.startswith("rzp_live_") else "unknown"
-        result = {"configured": billing_configured(self.environ), "mode": mode if key_id else None, "subscriptions_ok": False, "error": None}
+        result = {"configured": billing_configured(self.environ), "mode": billing_mode(self.environ) if key_id else None, "subscriptions_ok": False, "error": None}
         try:
             await self.run(self.client().list_subscriptions)
             result["subscriptions_ok"] = True
@@ -158,7 +163,8 @@ class SaasBilling:
         amount = paise((plan.get("pricing") or {}).get(cycle) or 0)
         if amount <= 0:
             raise BillingError(400, "This plan has no price for that billing cycle", "PLAN_NOT_PAID")
-        cache_key = f"{cycle}_{amount}"
+        # Per mode: a plan created with test keys does not exist for live keys, and the other way round.
+        cache_key = f"{billing_mode(self.environ)}_{cycle}_{amount}"
         cached = (plan.get("razorpay_plans") or {}).get(cache_key)
         if cached:
             return cached
