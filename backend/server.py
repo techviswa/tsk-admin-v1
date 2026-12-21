@@ -1966,6 +1966,14 @@ async def admin_billing_checkout(data: BillingCheckoutRequest, request: Request)
         raise billing_http_error(exc) from exc
 
 
+@billing_router.get("/check")
+async def check_billing_connection(request: Request):
+    """Taskoora staff: is Razorpay connected, and in test or live mode? Creates nothing and never returns a key."""
+    user = await get_current_user(request)
+    require_platform_permission(user, "subscriptions.read")
+    return await saas_billing_service.check_connection()
+
+
 @billing_router.get("/payments")
 async def admin_billing_payments(request: Request, business_id: Optional[str] = Query(None)):
     user = await get_current_user(request)
