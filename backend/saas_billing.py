@@ -105,6 +105,9 @@ class RazorpayClient:
     def create_subscription(self, payload):
         return self.request("POST", "/subscriptions", payload)
 
+    def list_subscriptions(self, count: int = 1):
+        return self.request("GET", f"/subscriptions?count={count}")
+
     def cancel_subscription(self, subscription_id: str, at_cycle_end: bool):
         return self.request("POST", f"/subscriptions/{subscription_id}/cancel", {"cancel_at_cycle_end": 1 if at_cycle_end else 0})
 
@@ -135,6 +138,19 @@ class SaasBilling:
         keys = billing_keys(self.environ)
         self._client = RazorpayClient(keys["key_id"], keys["key_secret"])
         return self._client
+
+    # ------------------------------------------------------------------ connection check
+    async def check_connection(self) -> dict:
+        """Read-only: are the keys set, test or live, accepted by Razorpay, and is Subscriptions available?"""
+        key_id = billing_keys(self.environ)["key_id"]
+        mode = "test" if key_id.startswith("rzp_test_") else "live" if key_id.startswith("rzp_live_") else "unknown"
+        result = {"configured": billing_configured(self.environ), "mode": mode if key_id else None, "subscriptions_ok": False, "error": None}
+        try:
+            await self.run(self.client().list_subscriptions)
+            result["subscriptions_ok"] = True
+        except BillingError as exc:
+            result["error"] = exc.message
+        return result
 
     # ------------------------------------------------------------------ plans
     async def razorpay_plan_id(self, plan: dict, cycle: str) -> str:
