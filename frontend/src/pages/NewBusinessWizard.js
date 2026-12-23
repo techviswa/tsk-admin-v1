@@ -59,6 +59,9 @@ export default function NewBusinessWizard() {
   const [plans, setPlans] = useState([]);
   const [progress, setProgress] = useState(null);
   const [created, setCreated] = useState(null);
+  // What the owner email means: a new login, an existing owner (needs confirming), or not allowed.
+  const [ownerCheck, setOwnerCheck] = useState(null);
+  const [confirmOwner, setConfirmOwner] = useState(false);
   const polling = useRef(null);
 
   useEffect(() => {
@@ -71,7 +74,10 @@ export default function NewBusinessWizard() {
     return () => clearInterval(polling.current);
   }, []);
 
-  const set = (key) => (event) => setForm(f => ({ ...f, [key]: event.target.value }));
+  const set = (key) => (event) => {
+    if (key === 'owner_email') { setOwnerCheck(null); setConfirmOwner(false); }
+    setForm(f => ({ ...f, [key]: event.target.value }));
+  };
   const plan = plans.find(p => p.id === form.plan_id);
   const problems = [
     [!form.name.trim() && 'Enter the business name'],
@@ -79,8 +85,19 @@ export default function NewBusinessWizard() {
     [canChoosePlan && !form.plan_id && 'Choose a plan'],
     [],
   ].map(list => list.filter(Boolean));
-  const next = () => {
+  const next = async () => {
     if (problems[step].length) { toast.error(problems[step][0]); return; }
+    if (step === 1 && hasPlatformPermission(user, 'businesses.write')) {
+      let check = ownerCheck;
+      if (!check) {
+        try {
+          ({ data: check } = await api.get('/businesses/owner-email-check', { params: { email: form.owner_email.trim() } }));
+        } catch (err) { toast.error(formatApiError(err)); return; }
+        setOwnerCheck(check);
+      }
+      if (check.status === 'not_allowed') return;
+      if (check.status === 'existing_owner' && !confirmOwner) { toast.error("Confirm that this business belongs to the same owner, or use a different email"); return; }
+    }
     setStep(s => Math.min(STEPS.length - 1, s + 1));
   };
 
@@ -116,6 +133,7 @@ export default function NewBusinessWizard() {
       const { data } = await api.post('/businesses', {
         name: form.name.trim(), type: form.type, plan: 'starter',
         owner_name: form.owner_name.trim(), owner_email: form.owner_email.trim(), owner_password: form.owner_password,
+        confirm_existing_owner: confirmOwner,
       });
       business = data;
       setCreated(data);
@@ -214,6 +232,20 @@ export default function NewBusinessWizard() {
               </div>
               <p className={`text-xs ${form.owner_password && passwordProblem(form.owner_password) ? 'text-amber-700' : 'text-zinc-500'}`}>{form.owner_password ? (passwordProblem(form.owner_password) || 'Good password') : 'At least 8 characters, with letters and numbers.'}</p>
             </div>
+            {ownerCheck?.status === 'not_allowed' && (
+              <p role="alert" className="rounded-md border border-red-200 bg-red-50 p-3 text-sm text-red-800" data-testid="owner-not-allowed">
+                This email already belongs to someone who isn't an owner, such as a manager or staff member of another business, or Taskoora staff. Making them an owner would change what they can do everywhere, so please use a different email.
+              </p>
+            )}
+            {ownerCheck?.status === 'existing_owner' && (
+              <div className="rounded-md border border-amber-200 bg-amber-50 p-3 text-sm text-amber-900 space-y-2" data-testid="owner-exists">
+                <p>{ownerCheck.owner_name || 'This person'} already owns {ownerCheck.businesses?.length ? ownerCheck.businesses.join(', ') : 'another business'} on Taskoora. If this business is theirs too, it will be added to the same account.</p>
+                <label className="flex items-center gap-2 font-medium">
+                  <input type="checkbox" checked={confirmOwner} onChange={e => setConfirmOwner(e.target.checked)} />
+                  Yes, add this business to {ownerCheck.owner_name || 'their'} account
+                </label>
+              </div>
+            )}
           </>
         )}
 

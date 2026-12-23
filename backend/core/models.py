@@ -25,6 +25,8 @@ class BusinessCreate(BaseModel):
     owner_name: Optional[str] = None
     owner_email: Optional[str] = None
     owner_password: Optional[str] = None
+    # Set after staff confirm that this email's existing owner account should also own the new business.
+    confirm_existing_owner: bool = False
     qr_organization_id: Optional[str] = None
     qr_setup_mode: str = "none"
     outlet_name: Optional[str] = None
@@ -45,6 +47,7 @@ class BusinessProvisionRequest(BaseModel):
     owner_name: Optional[str] = None
     owner_email: Optional[str] = None
     owner_password: Optional[str] = None
+    confirm_existing_owner: bool = False
 
 class ClientCreate(BaseModel):
     owner_name: str

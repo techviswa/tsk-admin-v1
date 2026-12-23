@@ -542,6 +542,38 @@ async def pos_provisioning_worker():
             logger.warning("POS provisioning worker failed: %s", exc)
         await asyncio.sleep(POS_PROVISIONING_WORKER_INTERVAL_SECONDS)
 
+OWNER_EMAIL_NOT_ALLOWED = ("This email already belongs to someone who is not an owner (for example a manager or staff member "
+                           "of another business, or Taskoora staff). Making them an owner would change what they can do "
+                           "everywhere, so use a different email for this owner.")
+
+
+async def owner_email_status(email: str, business_id: Optional[str] = None) -> dict:
+    """What happens if this email becomes the owner of a business: a new login, an existing owner, or refused."""
+    email = (email or "").strip().lower()
+    existing = await db.users.find_one({"email": email}, {"_id": 0, "id": 1, "name": 1, "role": 1, "business_ids": 1}) if email else None
+    if not existing:
+        return {"status": "new"}
+    if business_id and business_id in (existing.get("business_ids") or []) and existing.get("role") == "business_owner":
+        return {"status": "owner_of_this_business"}
+    if existing.get("role") == "business_owner":
+        names = [b["name"] async for b in db.businesses.find({"id": {"$in": existing.get("business_ids") or []}}, {"_id": 0, "name": 1})]
+        return {"status": "existing_owner", "owner_name": existing.get("name"), "businesses": names}
+    return {"status": "not_allowed"}
+
+
+async def require_owner_email_allowed(email: str, confirmed: bool, actor: dict, business_id: Optional[str] = None):
+    """Never promote a manager, staff member or Taskoora staff to owner, and never add a business to an existing
+    owner's account without staff confirming it (an owner adding their own business counts as confirmed)."""
+    state = await owner_email_status(email, business_id)
+    if state["status"] == "not_allowed":
+        raise HTTPException(status_code=409, detail={"code": "OWNER_EMAIL_NOT_ALLOWED", "message": OWNER_EMAIL_NOT_ALLOWED})
+    own_email = (actor.get("email") or "").strip().lower() == (email or "").strip().lower()
+    if state["status"] == "existing_owner" and not confirmed and not own_email:
+        raise HTTPException(status_code=409, detail={
+            "code": "OWNER_EMAIL_IN_USE", "owner_name": state.get("owner_name"), "businesses": state.get("businesses"),
+            "message": "This email already owns another business. Confirm that this business should be added to the same owner's account."})
+
+
 async def ensure_business_owner_user(
     business_id: str,
     owner_name: Optional[str],
@@ -554,9 +586,12 @@ async def ensure_business_owner_user(
     existing = await db.users.find_one({"email": email}, {"_id": 0, "password_hash": 0})
     now_ts = datetime.now(timezone.utc).isoformat()
     if existing:
-        if existing.get("role") not in ["business_owner", "platform_admin"]:
-            await db.users.update_one({"id": existing["id"]}, {"$set": {"role": "business_owner", "updated_at": now_ts}})
-            existing["role"] = "business_owner"
+        if business_id in (existing.get("business_ids") or []) and existing.get("role") == "business_owner":
+            return existing
+        if existing.get("role") != "business_owner":
+            # A role applies to every business the person belongs to, so promoting them would also make them an
+            # owner where they are only a manager or staff member.
+            raise HTTPException(status_code=409, detail={"code": "OWNER_EMAIL_NOT_ALLOWED", "message": OWNER_EMAIL_NOT_ALLOWED})
         await db.users.update_one({"id": existing["id"]}, {"$addToSet": {"business_ids": business_id}, "$set": {"updated_at": now_ts}})
         existing["business_ids"] = list(dict.fromkeys([*(existing.get("business_ids") or []), business_id]))
         return existing
@@ -698,6 +733,8 @@ async def create_business(data: BusinessCreate, request: Request):
             raise HTTPException(status_code=400, detail="Owner email is required so the business can login to POS")
         if not owner_password or len(owner_password) < 8:
             raise HTTPException(status_code=400, detail="Owner password must be at least 8 characters")
+    if owner_email:
+        await require_owner_email_allowed(owner_email, data.confirm_existing_owner, user)
     qr_setup_mode = (data.qr_setup_mode or "none").lower()
     if qr_setup_mode not in ["none", "link", "local"]:
         raise HTTPException(status_code=400, detail="qr_setup_mode must be none, link, or local")
@@ -782,6 +819,14 @@ async def create_business(data: BusinessCreate, request: Request):
         "pos_provisioning_job": pos_job,
     }
 
+@business_router.get("/owner-email-check")
+async def check_owner_email(request: Request, email: str = Query(..., max_length=254)):
+    """For Taskoora staff adding a business: is this owner email new, an existing owner, or not allowed?"""
+    user = await get_current_user(request)
+    require_platform_permission(user, "businesses.write")
+    return await owner_email_status(email)
+
+
 @business_router.post("/{business_id}/provision-pos", status_code=202)
 async def provision_business_to_pos_endpoint(business_id: str, data: BusinessProvisionRequest, request: Request):
     if not POS_CORE_API_BASE_URL:
@@ -797,6 +842,7 @@ async def provision_business_to_pos_endpoint(business_id: str, data: BusinessPro
             raise HTTPException(status_code=400, detail="Owner email is required so the business can login to POS")
         if not owner_password or len(owner_password) < 8:
             raise HTTPException(status_code=400, detail="Owner password must be at least 8 characters")
+    await require_owner_email_allowed(owner_email, data.confirm_existing_owner, user, business_id)
     await ensure_business_owner_user(
         business_id,
         data.owner_name,
@@ -1856,8 +1902,16 @@ async def update_subscription(sub_id: str, data: SubscriptionUpdate, request: Re
     await create_audit_log(sub["business_id"], user["id"], user["email"], "updated", "subscription", sub_id, {**update_data, "before": {k: sub.get(k) for k in update_data if k != "updated_at"}, "reason": (data.reason or "").strip() or None})
     return await db.subscriptions.find_one({"id": sub_id}, {"_id": 0})
 
+def paid_period_remaining(sub: dict) -> bool:
+    """A paid subscription with time left that the customer has already paid for."""
+    end = sub.get("current_period_end")
+    return sub.get("status") in ("active", "renewal", "past_due") and bool(end) and end > datetime.now(timezone.utc).isoformat()
+
+
 @subscription_router.post("/{sub_id}/cancel")
-async def cancel_subscription(sub_id: str, request: Request):
+async def cancel_subscription(sub_id: str, request: Request, when: str = Query("period_end", pattern="^(period_end|now)$")):
+    """Default: no further charges, and the business keeps working until the paid period ends (as the refund policy
+    promises). when=now ends it immediately."""
     user = await get_current_user(request)
     require_platform_permission(user, "subscriptions.write")
     sub = await db.subscriptions.find_one({"id": sub_id})
@@ -1867,12 +1921,20 @@ async def cancel_subscription(sub_id: str, request: Request):
     if sub.get("status") == "cancelled":
         return {"message": "Subscription already cancelled"}
     now_ts = datetime.now(timezone.utc).isoformat()
+    if when == "period_end" and paid_period_remaining(sub):
+        await stop_automatic_payment(sub, at_period_end=True)
+        await db.subscriptions.update_one({"id": sub_id}, {"$set": {"cancel_at_period_end": True, "pending_checkout": None, "updated_at": now_ts}})
+        await record_subscription_event(sub["business_id"], "CANCELLATION_SCHEDULED", user, {"ends_at": sub.get("current_period_end")})
+        await create_audit_log(sub["business_id"], user["id"], user["email"], "cancellation_scheduled", "subscription", sub_id,
+                               {"ends_at": sub.get("current_period_end")})
+        return {"message": "No further charges. The business keeps working until the paid period ends.",
+                "scheduled": True, "ends_at": sub.get("current_period_end")}
     await stop_automatic_payment(sub)
     await push_subscription_status_to_pos(sub["business_id"], "cancelled", sub.get("current_period_end"))
     await db.subscriptions.update_one({"id": sub_id}, {"$set": {"status": "cancelled", "cancelled_at": now_ts, "pending_checkout": None, "billing_provider_id": None, "updated_at": now_ts}})
     await record_subscription_event(sub["business_id"], "SUBSCRIPTION_CANCELLED", user, {})
     await create_audit_log(sub["business_id"], user["id"], user["email"], "cancelled", "subscription", sub_id, {"before": {"status": sub.get("status")}})
-    return {"message": "Subscription cancelled"}
+    return {"message": "Subscription cancelled", "scheduled": False}
 
 # ===================================================================
 # SUBSCRIPTION BILLING (Razorpay Subscriptions on Taskoora's own account)
@@ -1887,10 +1949,10 @@ def billing_http_error(exc: "saas_billing.BillingError") -> HTTPException:
     return HTTPException(status_code=exc.status, detail={"code": exc.code, "message": exc.message})
 
 
-async def stop_automatic_payment(sub: dict):
+async def stop_automatic_payment(sub: dict, at_period_end: bool = False):
     """Must succeed before a subscription is recorded as ended; otherwise Razorpay keeps charging the customer."""
     try:
-        await saas_billing_service.stop_charging(sub)
+        await saas_billing_service.stop_charging(sub, at_period_end=at_period_end)
     except saas_billing.BillingError as exc:
         raise HTTPException(status_code=exc.status, detail={"code": exc.code,
                             "message": f"The automatic payment could not be stopped, so nothing was changed. {exc.message}"}) from exc

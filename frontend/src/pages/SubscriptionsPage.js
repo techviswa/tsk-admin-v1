@@ -10,6 +10,7 @@ import { Label } from '@/components/ui/label';
 import { Input } from '@/components/ui/input';
 import { Card, CardContent } from '@/components/ui/card';
 import { Progress } from '@/components/ui/progress';
+import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
 import { useNavigate } from 'react-router-dom';
 import { useBusiness } from '@/components/layout/DashboardLayout';
@@ -125,13 +126,22 @@ export default function SubscriptionsPage() {
     } catch (err) { toast.error(formatApiError(err)); }
   };
 
-  const changeStatus = async (sub, status) => {
+  const [cancelling, setCancelling] = useState(null);
+  const cancelSubscription = async (when) => {
+    const sub = cancelling;
     try {
-      if (status === 'cancelled') {
-        await api.post(`/subscriptions/${sub.id}/cancel`);
-      } else {
-        await api.put(`/subscriptions/${sub.id}`, { status });
-      }
+      const { data } = await api.post(`/subscriptions/${sub.id}/cancel`, null, { params: { when } });
+      toast.success(data.scheduled ? `No further charges. ${sub.business_name} keeps working until ${new Date(data.ends_at).toLocaleDateString('en-IN')}.` : 'Subscription cancelled');
+      setCancelling(null);
+      refresh();
+    } catch (err) { toast.error(formatApiError(err)); }
+  };
+  const paidUntil = (sub) => ['active', 'renewal', 'past_due'].includes(sub?.status) && sub?.current_period_end && new Date(sub.current_period_end) > new Date() ? sub.current_period_end : null;
+
+  const changeStatus = async (sub, status) => {
+    if (status === 'cancelled') { setCancelling(sub); return; }
+    try {
+      await api.put(`/subscriptions/${sub.id}`, { status });
       toast.success(`Subscription ${status}`);
       refresh();
     } catch (err) { toast.error(formatApiError(err)); }
@@ -285,7 +295,8 @@ export default function SubscriptionsPage() {
                 <TableCell className="py-3"><Badge variant="outline" className="text-[11px]">{sub.plan_name}</Badge></TableCell>
                 <TableCell className="py-3">
                   <Badge className={`text-[11px] ${STATUS_COLORS[sub.status] || 'bg-zinc-100'}`}>{subscriptionStatusLabel(sub.status)}</Badge>
-                  {sub.billing_provider === 'razorpay' && sub.billing_provider_id && <Badge variant="outline" className="text-[10px] ml-1">auto-pay{sub.cancel_at_period_end ? ' ending' : ''}</Badge>}
+                  {sub.billing_provider === 'razorpay' && sub.billing_provider_id && <Badge variant="outline" className="text-[10px] ml-1">auto-pay</Badge>}
+                  {sub.cancel_at_period_end && sub.status !== 'cancelled' && sub.current_period_end && <Badge variant="outline" className="text-[10px] ml-1 border-amber-300 text-amber-800">ends {new Date(sub.current_period_end).toLocaleDateString('en-IN')}</Badge>}
                   {sub.pending_checkout && <Badge variant="outline" className="text-[10px] ml-1">payment started</Badge>}
                 </TableCell>
                 <TableCell className="text-zinc-600 py-3 text-sm capitalize">{sub.billing_cycle}</TableCell>
@@ -315,6 +326,24 @@ export default function SubscriptionsPage() {
       </div>
 
       {/* Edit Subscription Sheet */}
+      <Dialog open={Boolean(cancelling)} onOpenChange={open => { if (!open) setCancelling(null); }}>
+        <DialogContent data-testid="cancel-dialog">
+          <DialogHeader>
+            <DialogTitle>Cancel {cancelling?.business_name}'s subscription?</DialogTitle>
+            <DialogDescription>
+              {paidUntil(cancelling)
+                ? `They have paid until ${new Date(paidUntil(cancelling)).toLocaleDateString('en-IN')}. Our refund policy promises they keep using Taskoora until then.`
+                : 'They have no paid time left, so the subscription ends now.'} Automatic payments stop either way.
+            </DialogDescription>
+          </DialogHeader>
+          <DialogFooter className="gap-2 sm:gap-0">
+            <Button variant="outline" onClick={() => setCancelling(null)}>Keep subscription</Button>
+            <Button variant="outline" className="text-red-600" onClick={() => cancelSubscription('now')}>{paidUntil(cancelling) ? 'End now' : 'Cancel subscription'}</Button>
+            {paidUntil(cancelling) && <Button className="bg-blue-600 hover:bg-blue-700" onClick={() => cancelSubscription('period_end')}>End when paid time runs out</Button>}
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
       <Sheet open={sheetOpen} onOpenChange={setSheetOpen}>
         <SheetContent className="sm:max-w-md">
           <SheetHeader><SheetTitle className="font-heading">Save changes</SheetTitle></SheetHeader>
