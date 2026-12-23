@@ -17,7 +17,8 @@ import { useBusiness } from '@/components/layout/DashboardLayout';
 import { subscriptionStatusLabel } from '@/lib/wording';
 import { useAuth } from '@/contexts/AuthContext';
 import { hasPlatformPermission } from '@/lib/permissions';
-import { Receipt, MoreHorizontal, ArrowUpDown, XCircle, PlayCircle, PauseCircle, MapPin, Users, Blocks, Plug, Building2, CalendarDays, Link2, IndianRupee } from 'lucide-react';
+import { MoreHorizontal, ArrowUpDown, XCircle, PlayCircle, PauseCircle, MapPin, Users, Blocks, Plug, Building2, CalendarDays, Link2, IndianRupee, HandCoins, CalendarPlus, Printer } from 'lucide-react';
+import { RecordPaymentDialog, ExtendTrialDialog, printReceipt, inDate, PAYMENT_METHODS } from '@/components/subscriptions/BillingDialogs';
 
 const STATUS_COLORS = {
   active: 'bg-emerald-100 text-emerald-700 border-emerald-200',
@@ -66,6 +67,8 @@ export default function SubscriptionsPage() {
   const { user } = useAuth();
   const [lifecycle, setLifecycle] = useState(null);
   const [lifecycleRunning, setLifecycleRunning] = useState(false);
+  const [payingSub, setPayingSub] = useState(null);
+  const [extendingSub, setExtendingSub] = useState(null);
 
   useEffect(() => {
     api.get('/subscriptions/lifecycle/config').then(({ data }) => setLifecycle(data)).catch(() => setLifecycle(null));
@@ -172,6 +175,8 @@ export default function SubscriptionsPage() {
     } catch (err) { toast.error(formatApiError(err)); }
   };
 
+  const printReceiptPrompt = (payment, businessName) => toast.success('Payment saved', { action: { label: 'Print receipt', onClick: () => printReceipt(payment, businessName) } });
+
   const unsubscribedBusinesses = businesses.filter(b => !subscriptions.find(s => s.business_id === b.id));
   const limit = (code, legacyCode) => entitlements?.limits?.[code] ?? entitlements?.limits?.[legacyCode] ?? 0;
 
@@ -231,20 +236,21 @@ export default function SubscriptionsPage() {
         <Card className="shadow-sm" data-testid="billing-payments">
           <CardContent className="p-5">
             <div className="flex items-center justify-between mb-3">
-              <h3 className="text-sm font-semibold text-zinc-900 font-heading">Razorpay payments: {billing.sub.business_name}</h3>
+              <h3 className="text-sm font-semibold text-zinc-900 font-heading">Payments: {billing.sub.business_name}</h3>
               <Button variant="ghost" size="sm" onClick={() => setBilling(null)} className="text-xs">Close</Button>
             </div>
             {billing.payments.length === 0 ? <p className="text-sm text-zinc-500">No payments recorded yet.</p> : (
               <Table>
-                <TableHeader><TableRow><TableHead>Date</TableHead><TableHead>Amount</TableHead><TableHead>Period</TableHead><TableHead>Method</TableHead><TableHead>Payment / invoice</TableHead></TableRow></TableHeader>
+                <TableHeader><TableRow><TableHead>Date</TableHead><TableHead>Amount</TableHead><TableHead>Period</TableHead><TableHead>Method</TableHead><TableHead>Receipt / payment</TableHead><TableHead /></TableRow></TableHeader>
                 <TableBody>
                   {billing.payments.map(row => (
                     <TableRow key={row.payment_id}>
-                      <TableCell className="text-xs">{new Date(row.created_at).toLocaleString()}</TableCell>
-                      <TableCell className="text-sm font-medium">₹{Number(row.amount).toFixed(2)}</TableCell>
-                      <TableCell className="text-xs">{row.period_start ? new Date(row.period_start).toLocaleDateString() : '-'} – {row.period_end ? new Date(row.period_end).toLocaleDateString() : '-'}</TableCell>
-                      <TableCell className="text-xs capitalize">{row.method || '-'}</TableCell>
-                      <TableCell className="text-xs font-mono">{row.payment_id}{row.invoice_id ? ` / ${row.invoice_id}` : ''}</TableCell>
+                      <TableCell className="text-xs">{inDate(row.paid_on || row.created_at)}</TableCell>
+                      <TableCell className="text-sm font-medium">₹{Number(row.amount).toLocaleString('en-IN', { minimumFractionDigits: 2 })}</TableCell>
+                      <TableCell className="text-xs">{inDate(row.period_start)} – {inDate(row.period_end)}</TableCell>
+                      <TableCell className="text-xs">{(PAYMENT_METHODS.find(([value]) => value === row.method) || [null, row.method || '-'])[1]}{row.source === 'manual' ? ' (recorded)' : ' (Razorpay)'}</TableCell>
+                      <TableCell className="text-xs font-mono">{row.payment_id}{row.invoice_id ? ` / ${row.invoice_id}` : ''}{row.reference ? <span className="block text-zinc-500">Ref {row.reference}</span> : null}</TableCell>
+                      <TableCell>{row.source === 'manual' && <Button variant="ghost" size="sm" className="h-7 text-xs gap-1" onClick={() => printReceipt(row, billing.sub.business_name)}><Printer className="h-3 w-3" />Receipt</Button>}</TableCell>
                     </TableRow>
                   ))}
                 </TableBody>
@@ -300,7 +306,7 @@ export default function SubscriptionsPage() {
                   {sub.pending_checkout && <Badge variant="outline" className="text-[10px] ml-1">payment started</Badge>}
                 </TableCell>
                 <TableCell className="text-zinc-600 py-3 text-sm capitalize">{sub.billing_cycle}</TableCell>
-                <TableCell className="text-zinc-500 py-3 text-xs font-mono">{sub.current_period_end ? new Date(sub.current_period_end).toLocaleDateString() : '-'}</TableCell>
+                <TableCell className="text-zinc-500 py-3 text-xs">{['trial', 'trialing'].includes(sub.status) ? (sub.trial_end ? `Trial ends ${inDate(sub.trial_end)}` : 'Trial (no end date)') : inDate(sub.current_period_end)}</TableCell>
                 <TableCell className="text-zinc-700 py-3 text-sm font-medium">
                   ₹{sub.plan_pricing?.[sub.billing_cycle] || 0}/{sub.billing_cycle === 'monthly' ? 'mo' : 'yr'}
                 </TableCell>
@@ -313,6 +319,8 @@ export default function SubscriptionsPage() {
                       <DropdownMenuItem onClick={() => openEdit(sub)}><ArrowUpDown className="h-3.5 w-3.5 mr-2" />Edit status & billing</DropdownMenuItem>
                       <DropdownMenuItem onClick={() => createPaymentLink(sub)}><Link2 className="h-3.5 w-3.5 mr-2" />Razorpay payment link</DropdownMenuItem>
                       <DropdownMenuItem onClick={() => viewPayments(sub)}><IndianRupee className="h-3.5 w-3.5 mr-2" />Payments</DropdownMenuItem>
+                      {!sub.auto_pay && <DropdownMenuItem onClick={() => setPayingSub(sub)}><HandCoins className="h-3.5 w-3.5 mr-2" />Record a payment</DropdownMenuItem>}
+                      {(['trial', 'trialing'].includes(sub.status) || (sub.status === 'expired' && sub.trial_end && !sub.auto_pay)) && <DropdownMenuItem onClick={() => setExtendingSub(sub)}><CalendarPlus className="h-3.5 w-3.5 mr-2" />Extend trial</DropdownMenuItem>}
                       {sub.status !== 'active' && <DropdownMenuItem onClick={() => changeStatus(sub, 'active')}><PlayCircle className="h-3.5 w-3.5 mr-2" />Activate</DropdownMenuItem>}
                       {sub.status === 'active' && <DropdownMenuItem onClick={() => changeStatus(sub, 'suspended')}><PauseCircle className="h-3.5 w-3.5 mr-2" />Suspend</DropdownMenuItem>}
                       {sub.status !== 'cancelled' && <DropdownMenuItem onClick={() => changeStatus(sub, 'cancelled')} className="text-red-600 focus:text-red-600"><XCircle className="h-3.5 w-3.5 mr-2" />Cancel</DropdownMenuItem>}
@@ -324,6 +332,10 @@ export default function SubscriptionsPage() {
           </TableBody>
         </Table>
       </div>
+
+      <RecordPaymentDialog sub={payingSub} plans={plans} onClose={() => setPayingSub(null)}
+        onSaved={payment => { const sub = payingSub; setPayingSub(null); refresh(); if (billing?.sub?.id === sub.id) viewPayments(sub); printReceiptPrompt(payment, sub.business_name); }} />
+      <ExtendTrialDialog sub={extendingSub} onClose={() => setExtendingSub(null)} onSaved={() => { setExtendingSub(null); refresh(); }} />
 
       {/* Edit Subscription Sheet */}
       <Dialog open={Boolean(cancelling)} onOpenChange={open => { if (!open) setCancelling(null); }}>

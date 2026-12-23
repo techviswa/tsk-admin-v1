@@ -115,7 +115,6 @@ export default function SettingsPage() {
         <Tabs defaultValue="general" className="space-y-6">
           <TabsList className="bg-zinc-100/80 p-1 h-auto" data-testid="settings-tabs">
             <TabsTrigger value="general" className="data-[state=active]:bg-white data-[state=active]:shadow-sm text-sm py-1.5 px-3">General</TabsTrigger>
-            <TabsTrigger value="notifications" className="data-[state=active]:bg-white data-[state=active]:shadow-sm text-sm py-1.5 px-3">Notifications</TabsTrigger>
             <TabsTrigger value="branding" className="data-[state=active]:bg-white data-[state=active]:shadow-sm text-sm py-1.5 px-3">Branding</TabsTrigger>
           </TabsList>
 

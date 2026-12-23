@@ -215,6 +215,20 @@ class SubscriptionUpdate(BaseModel):
     metadata: Optional[dict] = None
     reason: Optional[str] = None
 
+class TrialExtension(BaseModel):
+    days: int = Field(ge=1, le=90)
+    reason: str = ""
+
+class ManualPaymentCreate(BaseModel):
+    """A payment Taskoora received outside Razorpay: UPI, bank transfer, cash or cheque."""
+    amount: float = Field(gt=0, le=10_000_000)
+    method: str
+    reference: str = Field("", max_length=80)
+    paid_on: Optional[str] = None
+    billing_cycle: Optional[str] = None
+    plan_id: Optional[str] = None
+    note: str = Field("", max_length=500)
+
 class BusinessAddonCreate(BaseModel):
     business_id: str
     addon_id: str

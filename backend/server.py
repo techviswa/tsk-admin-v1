@@ -47,6 +47,7 @@ from report_pdf import build_report, render_report_pdf, render_report_csv
 from business_assignments import recover_business_assignments
 from pos_retry import retry_after_seconds, rate_limit_delay
 import subscription_lifecycle
+import subscription_dates
 import saas_billing
 from platform_rbac import ALL_ROLES, PLATFORM_ROLES, can_assign_role, has_platform_permission, is_platform_staff
 
@@ -87,6 +88,8 @@ from core.models import (
     ProductUpdate,
     SubscriptionCreate,
     SubscriptionUpdate,
+    TrialExtension,
+    ManualPaymentCreate,
     UserCreate,
     UserUpdate,
 )
@@ -1844,12 +1847,14 @@ async def create_subscription(data: SubscriptionCreate, request: Request):
     existing = await db.subscriptions.find_one({"business_id": data.business_id})
     if existing:
         raise HTTPException(status_code=400, detail="Business already has a subscription. Update it instead.")
-    # The POS enforces the plan, so it must accept the plan and status before AdminCore records them.
-    await push_admin_plan_to_pos(data.business_id, data.status, None, plan["slug"])
+    if data.billing_cycle not in subscription_dates.CYCLE_MONTHS:
+        raise HTTPException(status_code=400, detail="billing_cycle must be monthly or yearly")
     now_ts = datetime.now(timezone.utc)
-    trial_end = (now_ts + timedelta(days=plan.get("trial_days", 14))).isoformat() if data.status == "trial" else None
-    period_end = (now_ts + timedelta(days=30 if data.billing_cycle == "monthly" else 365)).isoformat()
-    doc = {"id": str(ObjectId()), "business_id": data.business_id, "plan_id": data.plan_id, "plan_slug": plan["slug"], "status": data.status, "billing_cycle": data.billing_cycle, "current_period_start": now_ts.isoformat(), "current_period_end": period_end, "trial_start": now_ts.isoformat() if data.status == "trial" else None, "trial_end": trial_end, "cancelled_at": None, "billing_provider": None, "billing_provider_id": None, "metadata": {}, "created_at": now_ts.isoformat(), "updated_at": now_ts.isoformat()}
+    trial_end = subscription_dates.trial_end_for(plan, now_ts) if data.status in subscription_dates.TRIAL_STATUSES else None
+    period_end = subscription_dates.first_period_end(plan, data.billing_cycle, now_ts)
+    # The POS enforces the plan, so it must accept the plan and status before AdminCore records them.
+    await push_admin_plan_to_pos(data.business_id, data.status, trial_end or period_end, plan["slug"])
+    doc = {"id": str(ObjectId()), "business_id": data.business_id, "plan_id": data.plan_id, "plan_slug": plan["slug"], "status": data.status, "billing_cycle": data.billing_cycle, "current_period_start": now_ts.isoformat(), "current_period_end": period_end, "trial_start": now_ts.isoformat() if trial_end else None, "trial_end": trial_end, "cancelled_at": None, "billing_provider": None, "billing_provider_id": None, "metadata": {}, "created_at": now_ts.isoformat(), "updated_at": now_ts.isoformat()}
     await db.subscriptions.insert_one(doc)
     await db.businesses.update_one({"id": data.business_id}, {"$set": {"plan": plan["slug"]}})
     await record_subscription_event(data.business_id, "TRIAL_STARTED" if data.status in ["trial", "trialing"] else "SUBSCRIPTION_CREATED", user, {"plan_id": data.plan_id, "status": data.status})
@@ -1880,7 +1885,15 @@ async def update_subscription(sub_id: str, data: SubscriptionUpdate, request: Re
         # Razorpay would keep charging the old price. A payment link moves them over once the new price is paid.
         raise HTTPException(status_code=409, detail={"code": "PAYMENT_LINK_REQUIRED", "message":
                             "This customer pays automatically. Send a payment link for the new plan from \"Change a plan\", or cancel the subscription first."})
-    period_end = update_data.get("current_period_end", sub.get("current_period_end"))
+    for field in ("current_period_end", "trial_end"):
+        if field in update_data:
+            try:
+                update_data[field] = subscription_dates.parse(update_data[field]).isoformat()
+            except (TypeError, ValueError):
+                raise HTTPException(status_code=400, detail=f"{field} must be a date")
+    new_status = update_data.get("status", sub.get("status"))
+    period_end = subscription_dates.pos_period_end(new_status, {**sub, **update_data})
+    dates_changed = any(field in update_data and update_data[field] != sub.get(field) for field in ("current_period_end", "trial_end"))
     if ending:
         await stop_automatic_payment(sub)
         update_data.update(pending_checkout=None, billing_provider_id=None)
@@ -1889,8 +1902,8 @@ async def update_subscription(sub_id: str, data: SubscriptionUpdate, request: Re
     # Tell the customer application first; only record what the POS actually accepted.
     if plan_changed:
         await push_admin_plan_to_pos(sub["business_id"], update_data.get("status", sub.get("status")), period_end, plan["slug"])
-    elif status_changed:
-        await push_subscription_status_to_pos(sub["business_id"], update_data["status"], period_end)
+    elif status_changed or dates_changed:
+        await push_subscription_status_to_pos(sub["business_id"], new_status, period_end)
     if plan is not None:
         update_data["plan_slug"] = plan["slug"]
         await db.businesses.update_one({"id": sub["business_id"]}, {"$set": {"plan": plan["slug"]}})
@@ -1935,6 +1948,94 @@ async def cancel_subscription(sub_id: str, request: Request, when: str = Query("
     await record_subscription_event(sub["business_id"], "SUBSCRIPTION_CANCELLED", user, {})
     await create_audit_log(sub["business_id"], user["id"], user["email"], "cancelled", "subscription", sub_id, {"before": {"status": sub.get("status")}})
     return {"message": "Subscription cancelled", "scheduled": False}
+
+
+@subscription_router.post("/{sub_id}/extend-trial")
+async def extend_trial(sub_id: str, data: TrialExtension, request: Request):
+    """Give a business more trial days. Counted from the current trial end, or from today if it already ended."""
+    user = await get_current_user(request)
+    require_platform_permission(user, "subscriptions.write")
+    sub = await db.subscriptions.find_one({"id": sub_id}, {"_id": 0})
+    if not sub:
+        raise HTTPException(status_code=404, detail="Subscription not found")
+    await validate_business_access(user, sub.get("business_id"))
+    was_expired_trial = sub.get("status") == "expired" and bool(sub.get("trial_end")) and not sub.get("billing_provider_id")
+    if sub.get("status") not in subscription_dates.TRIAL_STATUSES and not was_expired_trial:
+        raise HTTPException(status_code=409, detail={"code": "NOT_A_TRIAL", "message": "Only a trial (or a trial that has just ended) can be extended. Record a payment instead."})
+    now_ts = datetime.now(timezone.utc)
+    new_end = subscription_dates.extended_trial_end(sub, data.days, now_ts)
+    await push_subscription_status_to_pos(sub["business_id"], "trial", new_end)
+    update = {"status": "trial", "trial_end": new_end, "updated_at": now_ts.isoformat()}
+    await db.subscriptions.update_one({"id": sub_id}, {"$set": update})
+    details = {"from_trial_end": sub.get("trial_end"), "to_trial_end": new_end, "days": data.days, "reason": data.reason.strip() or None}
+    await record_subscription_event(sub["business_id"], "TRIAL_EXTENDED", user, details)
+    await create_audit_log(sub["business_id"], user["id"], user["email"], "trial_extended", "subscription", sub_id, details)
+    return await db.subscriptions.find_one({"id": sub_id}, {"_id": 0})
+
+
+async def next_receipt_number(now_ts: datetime) -> str:
+    year = subscription_dates.financial_year(now_ts)
+    row = await db.counters.find_one_and_update({"_id": f"receipt-{year}"}, {"$inc": {"seq": 1}}, upsert=True,
+                                                return_document=ReturnDocument.AFTER)
+    return subscription_dates.receipt_number(year, int(row["seq"]))
+
+
+@subscription_router.post("/{sub_id}/payments")
+async def record_manual_payment(sub_id: str, data: ManualPaymentCreate, request: Request):
+    """Record money received outside Razorpay. It moves the paid-until date forward (or starts the paid plan),
+    tells the POS, and issues a receipt number. Not for customers on automatic payments: Razorpay records theirs."""
+    user = await get_current_user(request)
+    require_platform_permission(user, "subscriptions.write")
+    sub = await db.subscriptions.find_one({"id": sub_id}, {"_id": 0})
+    if not sub:
+        raise HTTPException(status_code=404, detail="Subscription not found")
+    await validate_business_access(user, sub.get("business_id"))
+    if saas_billing.pays_automatically(sub):
+        raise HTTPException(status_code=409, detail={"code": "AUTO_PAY_ACTIVE", "message": "This customer pays automatically through Razorpay, so their payments are recorded by themselves."})
+    method = (data.method or "").strip().lower()
+    if method not in subscription_dates.PAYMENT_METHODS:
+        raise HTTPException(status_code=400, detail=f"method must be one of: {', '.join(subscription_dates.PAYMENT_METHODS)}")
+    cycle = data.billing_cycle or sub.get("billing_cycle") or "monthly"
+    if cycle not in subscription_dates.CYCLE_MONTHS:
+        raise HTTPException(status_code=400, detail="billing_cycle must be monthly or yearly")
+    plan = await db.plans.find_one({"id": data.plan_id or sub.get("plan_id")}, {"_id": 0})
+    if not plan:
+        raise HTTPException(status_code=400, detail="Choose the plan this payment is for")
+    if subscription_dates.is_free_plan(plan):
+        raise HTTPException(status_code=400, detail="The Free plan has nothing to pay for")
+    reference = data.reference.strip()
+    if reference and await db.billing_payments.find_one({"business_id": sub["business_id"], "reference": reference}, {"_id": 1}):
+        raise HTTPException(status_code=409, detail={"code": "DUPLICATE_REFERENCE", "message": f"A payment with reference {reference} is already recorded for this business."})
+    now_ts = datetime.now(timezone.utc)
+    try:
+        paid_at = subscription_dates.parse(data.paid_on) or now_ts
+    except ValueError:
+        raise HTTPException(status_code=400, detail="paid_on must be a date")
+    if paid_at > now_ts + timedelta(days=1) or paid_at < now_ts - timedelta(days=366):
+        raise HTTPException(status_code=400, detail="paid_on must be within the last year and not in the future")
+    same_plan = plan["id"] == sub.get("plan_id") and cycle == sub.get("billing_cycle")
+    period_start, period_end = subscription_dates.paid_period(sub, cycle, paid_at, same_plan)
+    # The POS must accept the paid plan and date first; nothing is recorded if it does not.
+    await push_admin_plan_to_pos(sub["business_id"], "active", period_end, plan["slug"])
+    receipt = await next_receipt_number(now_ts)
+    payment = {
+        "id": uuid.uuid4().hex, "payment_id": receipt, "receipt_number": receipt, "source": "manual",
+        "business_id": sub["business_id"], "subscription_id": sub_id, "plan_id": plan["id"], "plan_slug": plan["slug"], "plan_name": plan.get("name"),
+        "billing_cycle": cycle, "amount": round(float(data.amount), 2), "currency": "INR", "status": "captured", "method": method,
+        "reference": reference or None, "paid_on": paid_at.isoformat(), "period_start": period_start, "period_end": period_end,
+        "note": data.note.strip() or None, "recorded_by": {"id": user["id"], "email": user["email"]}, "created_at": now_ts.isoformat(),
+    }
+    await db.billing_payments.insert_one(dict(payment))
+    update = {"status": "active", "plan_id": plan["id"], "plan_slug": plan["slug"], "billing_cycle": cycle,
+              "current_period_start": period_start, "current_period_end": period_end, "trial_end": None,
+              "cancel_at_period_end": False, "cancelled_at": None, "updated_at": now_ts.isoformat()}
+    await db.subscriptions.update_one({"id": sub_id}, {"$set": update})
+    await db.businesses.update_one({"id": sub["business_id"]}, {"$set": {"plan": plan["slug"]}})
+    details = {"receipt_number": receipt, "amount": payment["amount"], "method": method, "reference": payment["reference"],
+               "plan": plan["slug"], "billing_cycle": cycle, "period_end": period_end, "from_status": sub.get("status")}
+    await record_subscription_event(sub["business_id"], "PAYMENT_RECORDED", user, details)
+    await create_audit_log(sub["business_id"], user["id"], user["email"], "payment_recorded", "subscription", sub_id, details)
+    return {"payment": payment, "subscription": await db.subscriptions.find_one({"id": sub_id}, {"_id": 0})}
 
 # ===================================================================
 # SUBSCRIPTION BILLING (Razorpay Subscriptions on Taskoora's own account)
