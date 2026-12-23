@@ -53,12 +53,25 @@ class Coll:
         return sum(1 for d in self.docs if self._ok(d, query))
 
     def _apply(self, doc, update):
-        if isinstance(update, list):  # pipeline: only the token_version bump is used
+        if isinstance(update, list):
+            # Like MongoDB: inside a pipeline a string starting with "$" is a field path, so a bcrypt
+            # hash ("$2b$...") would be looked up as a field and the value lost. Tests must catch that.
             for stage in update:
                 for key, value in stage["$set"].items():
-                    doc[key] = doc.get("token_version", 0) + 1 if key == "token_version" else value
+                    if isinstance(value, str) and value.startswith("$"):
+                        resolved = doc.get(value[1:])
+                        if resolved is None:
+                            doc.pop(key, None)
+                        else:
+                            doc[key] = resolved
+                    elif isinstance(value, dict):
+                        doc[key] = doc.get(key, 0) + 1  # only the token_version bump uses an expression
+                    else:
+                        doc[key] = value
         else:
             doc.update(update.get("$set", {}))
+            for key, step in update.get("$inc", {}).items():
+                doc[key] = doc.get(key, 0) + step
 
     async def update_one(self, query, update, upsert=False):
         for doc in self.docs:
@@ -121,6 +134,7 @@ class PasswordResetTests(unittest.IsolatedAsyncioTestCase):
         user = self.db.users.docs[0]
         self.assertTrue(verify_password("a-brand-new-pass", user["password_hash"]))
         self.assertEqual(user["token_version"], 3)
+        self.assertTrue(user["password_hash"].startswith("$2"))  # stored, not lost
         with self.assertRaises(HTTPException):
             await auth.reset_password(auth.ResetPasswordRequest(token=token, password="another-new-pass"), request())
 

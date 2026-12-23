@@ -31,7 +31,8 @@ test('forgot password sends the email address and shows the neutral reply', asyn
   await act(async () => type(element.querySelector('#forgot-email'), 'owner@cafe.in'));
   await submit(element.querySelector('[data-testid="forgot-form"]'));
   expect(api.post).toHaveBeenCalledWith('/auth/forgot-password', { email: 'owner@cafe.in' });
-  expect(element.textContent).toContain('a reset link is on its way');
+  expect(element.textContent).toContain('If owner@cafe.in has a Taskoora account, a reset link is on its way');
+  expect(element.textContent).toContain('Try another email');
 });
 
 test('reset password needs matching passwords and sends the token from the link', async () => {

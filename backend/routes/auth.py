@@ -374,9 +374,10 @@ async def reset_password(req: ResetPasswordRequest, request: Request):
     claimed = await db.password_resets.update_one({"id": record["id"], "used_at": None}, {"$set": {"used_at": now.isoformat()}})
     if not claimed.modified_count:
         raise HTTPException(status_code=400, detail="This reset link has expired or was already used. Ask for a new one.")
-    await db.users.update_one({"id": user["id"]}, [{"$set": {
-        "password_hash": hash_password(req.password), "updated_at": now.isoformat(), "password_changed_at": now.isoformat(),
-        "token_version": {"$add": [{"$ifNull": ["$token_version", 0]}, 1]}}}])
+    # A plain update, not a pipeline: in a pipeline a bcrypt hash ("$2b$...") is read as a field name and lost.
+    await db.users.update_one({"id": user["id"]}, {
+        "$set": {"password_hash": hash_password(req.password), "updated_at": now.isoformat(), "password_changed_at": now.isoformat()},
+        "$inc": {"token_version": 1}})
     await db.password_resets.update_many({"user_id": user["id"], "used_at": None}, {"$set": {"used_at": now.isoformat()}})
     await clear_failed_attempts(db.login_attempts, user["email"], client_ip_for(request))
     await create_audit_log(None, user["id"], user["email"], "password_reset", "auth", user["id"], {"ip": client_ip_for(request)})
@@ -400,9 +401,9 @@ async def change_password(req: ChangePasswordRequest, request: Request, response
     if verify_password(req.new_password, stored["password_hash"]):
         raise HTTPException(status_code=400, detail="Choose a password different from your current one")
     now = datetime.now(timezone.utc).isoformat()
-    await db.users.update_one({"id": user["id"]}, [{"$set": {
-        "password_hash": hash_password(req.new_password), "updated_at": now, "password_changed_at": now,
-        "token_version": {"$add": [{"$ifNull": ["$token_version", 0]}, 1]}}}])
+    await db.users.update_one({"id": user["id"]}, {
+        "$set": {"password_hash": hash_password(req.new_password), "updated_at": now, "password_changed_at": now},
+        "$inc": {"token_version": 1}})
     fresh = await db.users.find_one({"id": user["id"]}, {"_id": 0, "token_version": 1})
     token_version = (fresh or {}).get("token_version", 0)
     # Other devices are signed out; this one gets new tokens so the person stays signed in here.

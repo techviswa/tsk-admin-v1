@@ -126,10 +126,13 @@ export default function LoginPage() {
               </form>
             ) : (
             <Tabs value={registrationOpen ? tab : 'login'} onValueChange={setTab}>
-              <TabsList className={`grid w-full ${registrationOpen ? 'grid-cols-2' : 'grid-cols-1'} mb-6 bg-zinc-100/80`} data-testid="auth-tabs">
-                <TabsTrigger value="login" data-testid="login-tab">Sign in</TabsTrigger>
-                {registrationOpen && <TabsTrigger value="register" data-testid="register-tab">Register</TabsTrigger>}
-              </TabsList>
+              {/* With only one choice a "Sign in" tab looks like a second, dead Sign in button. */}
+              {registrationOpen && (
+                <TabsList className="grid w-full grid-cols-2 mb-6 bg-zinc-100/80" data-testid="auth-tabs">
+                  <TabsTrigger value="login" data-testid="login-tab">Sign in</TabsTrigger>
+                  <TabsTrigger value="register" data-testid="register-tab">Register</TabsTrigger>
+                </TabsList>
+              )}
 
               {error && (
                 <div className="flex items-center gap-2 text-sm text-red-600 bg-red-50 border border-red-200 rounded-md px-3 py-2 mb-4" data-testid="auth-error">
