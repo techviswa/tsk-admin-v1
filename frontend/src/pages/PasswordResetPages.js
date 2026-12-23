@@ -36,7 +36,7 @@ function Notice({ kind, children }) {
 
 export function ForgotPasswordPage() {
   const [email, setEmail] = useState('');
-  const [message, setMessage] = useState('');
+  const [sentTo, setSentTo] = useState('');
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
 
@@ -44,8 +44,8 @@ export function ForgotPasswordPage() {
     e.preventDefault();
     setBusy(true); setError('');
     try {
-      const { data } = await api.post('/auth/forgot-password', { email });
-      setMessage(data.message);
+      await api.post('/auth/forgot-password', { email });
+      setSentTo(email.trim());
     } catch (err) {
       setError(formatApiError(err));
     } finally {
@@ -55,7 +55,13 @@ export function ForgotPasswordPage() {
 
   return (
     <Shell title="Forgot your password?" subtitle="We will email you a link to choose a new one">
-      {message ? <Notice kind="ok">{message}</Notice> : (
+      {sentTo ? (
+        <div data-testid="forgot-sent">
+          <Notice kind="ok">If <b>{sentTo}</b> has a Taskoora account, a reset link is on its way. It works for 60 minutes.</Notice>
+          <p className="text-sm text-zinc-500">Nothing after 2 minutes? Check your spam folder, and make sure this is the email you sign in with.</p>
+          <Button type="button" variant="outline" className="w-full mt-4" onClick={() => setSentTo('')}>Try another email</Button>
+        </div>
+      ) : (
         <form onSubmit={submit} className="space-y-4" data-testid="forgot-form">
           {error && <Notice kind="error">{error}</Notice>}
           <div className="space-y-2">
