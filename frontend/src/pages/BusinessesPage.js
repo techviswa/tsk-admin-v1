@@ -14,6 +14,7 @@ import { Sheet, SheetContent, SheetHeader, SheetTitle } from '@/components/ui/sh
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
 import { Building2, Boxes, Gauge, MapPin, Plus, MoreHorizontal, Package, Pencil, RefreshCw, Settings, Shield, Trash2 } from 'lucide-react';
+import { planLabel } from '@/lib/wording';
 
 const BUSINESS_TYPES = ['restaurant', 'cafe', 'retail', 'salon', 'pharmacy', 'supermarket', 'custom'];
 const PLANS = ['starter', 'pro', 'enterprise'];
@@ -191,7 +192,7 @@ export default function BusinessesPage() {
                   </div>
                 </TableCell>
                 <TableCell className="text-zinc-600 capitalize py-3">{biz.type}</TableCell>
-                <TableCell className="py-3"><Badge variant="outline" className="text-[11px] capitalize">{biz.plan}</Badge></TableCell>
+                <TableCell className="py-3"><Badge variant="outline" className="text-[11px]">{planLabel(biz.plan)}</Badge></TableCell>
                 <TableCell className="py-3"><Badge className={`text-[11px] ${statusColor(biz.operational_ready === false ? 'pending' : biz.status)}`}>{biz.operational_ready === false && biz.status === 'active' ? 'Not ready' : biz.status}</Badge></TableCell>
                 <TableCell className="py-3">
                   <div className="space-y-1">
@@ -280,7 +281,7 @@ export default function BusinessesPage() {
                 <Select value={form.plan} onValueChange={v => setForm({...form, plan: v})}>
                   <SelectTrigger data-testid="business-plan-select"><SelectValue /></SelectTrigger>
                   <SelectContent>
-                    {PLANS.map(p => <SelectItem key={p} value={p} className="capitalize">{p}</SelectItem>)}
+                    {PLANS.map(p => <SelectItem key={p} value={p}>{planLabel(p)}</SelectItem>)}
                   </SelectContent>
                 </Select>
               </div>

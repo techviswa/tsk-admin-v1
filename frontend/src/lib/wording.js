@@ -12,6 +12,10 @@ export const SUBSCRIPTION_STATUS_WORDS = {
   active: 'Paying', trial: 'On trial', trialing: 'On trial', renewal: 'Renewing', past_due: 'Payment overdue',
   suspended: 'Suspended', expired: 'Expired', cancelled: 'Cancelled',
 };
+// Plan codes stay as they are in the database; staff see the names the POS and the website use.
+export const PLAN_WORDS = { free: 'Free', starter: 'Starter', pro: 'Growth', growth: 'Growth', business: 'Enterprise', enterprise: 'Enterprise' };
+export const planLabel = slug => PLAN_WORDS[String(slug || '').toLowerCase()] || slug || '—';
+
 export const subscriptionStatusLabel = status => SUBSCRIPTION_STATUS_WORDS[status] || String(status || 'No subscription').replace(/_/g, ' ');
 
 const FIELD_WORDS = {

@@ -5,6 +5,7 @@ import { Badge } from '@/components/ui/badge';
 import { Card, CardContent } from '@/components/ui/card';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
 import { CheckCircle2, AlertTriangle, RefreshCw } from 'lucide-react';
+import BackupsEmailCard from '@/components/BackupsEmailCard';
 
 export const QUEUE_LABELS = {
   pos_change_jobs: 'POS sync jobs',
@@ -58,6 +59,8 @@ export default function SystemHealthPage() {
         </div>
         <Button variant="outline" onClick={load} disabled={loading}><RefreshCw className={`h-4 w-4 mr-2 ${loading ? 'animate-spin' : ''}`} />Check again</Button>
       </div>
+
+      <BackupsEmailCard />
 
       {error && <Card className="border-red-200"><CardContent className="p-5 text-sm text-red-700">{error}</CardContent></Card>}
 

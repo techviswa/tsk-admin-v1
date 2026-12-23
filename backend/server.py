@@ -48,6 +48,9 @@ from business_assignments import recover_business_assignments
 from pos_retry import retry_after_seconds, rate_limit_delay
 import subscription_lifecycle
 import subscription_dates
+import backups
+import billing_emails
+import email_service
 import saas_billing
 from platform_rbac import ALL_ROLES, PLATFORM_ROLES, can_assign_role, has_platform_permission, is_platform_staff
 
@@ -172,6 +175,54 @@ async def sentry_test_error(request: Request):
     require_platform_permission(user, 'monitoring.test')  # only the Super admin role ('*') has this
     # A short code, not a timestamp: the privacy filter would turn a long number into "[number]".
     raise RuntimeError(f"Sentry test error {uuid.uuid4().hex[:6]}")
+
+
+
+@api_router.post('/operations/email-test')
+async def email_test(request: Request):
+    """Super admins only: send one email to yourself to check the Google Workspace settings."""
+    user = await get_current_user(request)
+    require_platform_permission(user, 'monitoring.test')
+    if not email_service.configured():
+        raise HTTPException(status_code=409, detail={"code": "EMAIL_NOT_SET_UP",
+                            "message": "Email is not set up. Add SMTP_USERNAME and SMTP_PASSWORD in Render, then try again."})
+    body = ("<p>This is a test from the Taskoora admin panel. If you are reading it, password reset emails "
+            "and payment receipts will reach people too.</p>")
+    try:
+        await email_service.send(user["email"], "Taskoora email test", "This is a test from the Taskoora admin panel. Email is working.",
+                                 email_service.wrap_html("Email is working", body), raise_errors=True)
+    except Exception as exc:
+        code = getattr(exc, "smtp_code", None)
+        hint = ("Google refused the sign-in. Check that SMTP_PASSWORD is an app password for SMTP_USERNAME."
+                if code in (534, 535) else "The mail server did not accept the email.")
+        raise HTTPException(status_code=502, detail={"code": "EMAIL_FAILED", "message": f"{hint} ({exc.__class__.__name__}{f' {code}' if code else ''})"})
+    await create_audit_log(None, user["id"], user["email"], "email_test_sent", "settings", None)
+    return {"sent_to": user["email"]}
+
+
+
+@api_router.get('/operations/backups')
+async def backup_status(request: Request):
+    user = await get_current_user(request)
+    require_platform_permission(user, 'audit.read')
+    return await backups.status(db)
+
+
+@api_router.post('/operations/backups/run')
+async def backup_run_now(request: Request):
+    """Super admins only: take a backup now (also used to check the storage settings)."""
+    user = await get_current_user(request)
+    require_platform_permission(user, 'monitoring.test')
+    if not backups.configured():
+        raise HTTPException(status_code=409, detail={"code": "BACKUPS_NOT_SET_UP", "message": "Backups are not set up yet."})
+    if await db.backup_runs.find_one({"status": "running", "started_at": {"$gte": (datetime.now(timezone.utc) - timedelta(minutes=15)).isoformat()}}, {"_id": 1}):
+        raise HTTPException(status_code=409, detail={"code": "BACKUP_RUNNING", "message": "A backup is already running."})
+    try:
+        run = await backups.run_backup(db, logger)
+    except backups.BackupError as exc:
+        raise HTTPException(status_code=502, detail={"code": "BACKUP_FAILED", "message": str(exc)})
+    await create_audit_log(None, user["id"], user["email"], "backup_run", "settings", run["id"], {"key": run["key"], "bytes": run["bytes"]})
+    return run
 
 
 @api_router.get('/operations/health')
@@ -2035,7 +2086,14 @@ async def record_manual_payment(sub_id: str, data: ManualPaymentCreate, request:
                "plan": plan["slug"], "billing_cycle": cycle, "period_end": period_end, "from_status": sub.get("status")}
     await record_subscription_event(sub["business_id"], "PAYMENT_RECORDED", user, details)
     await create_audit_log(sub["business_id"], user["id"], user["email"], "payment_recorded", "subscription", sub_id, details)
-    return {"payment": payment, "subscription": await db.subscriptions.find_one({"id": sub_id}, {"_id": 0})}
+    receipt_to = None
+    if email_service.configured():
+        receipt_to, _ = await billing_emails.owner_email_for(db, sub["business_id"])
+        if receipt_to:
+            # Sent in the background so a slow mail server never holds up the person recording the payment.
+            asyncio.create_task(billing_emails.send_payment_receipt(db, sub["business_id"], dict(payment), logger))
+    return {"payment": payment, "receipt_emailed_to": receipt_to,
+            "subscription": await db.subscriptions.find_one({"id": sub_id}, {"_id": 0})}
 
 # ===================================================================
 # SUBSCRIPTION BILLING (Razorpay Subscriptions on Taskoora's own account)
@@ -5447,6 +5505,7 @@ async def startup():
         interval = int(os.environ.get("POS_RECONCILE_INTERVAL_SECONDS", "600"))
         asyncio.create_task(PosReconciler(db, pos_sync_worker, tuple(POS_BRIDGE_RESOURCES), interval).run_forever())
     asyncio.create_task(pos_entitlement_reconciliation_worker())
+    asyncio.create_task(backups.worker(db, logger))
     asyncio.create_task(pos_profile_updates.worker.run_forever())
     asyncio.create_task(pos_product_commands.worker.run_forever())
     asyncio.create_task(pos_product_commands.recover_forever())

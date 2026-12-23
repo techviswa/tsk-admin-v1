@@ -1,5 +1,5 @@
 import { useState, useEffect } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { Link, useNavigate } from 'react-router-dom';
 import { useAuth } from '@/contexts/AuthContext';
 import api, { formatApiError } from '@/lib/api';
 import { Button } from '@/components/ui/button';
@@ -23,10 +23,11 @@ export default function LoginPage() {
   const [mfaToken, setMfaToken] = useState('');
   const [mfaCode, setMfaCode] = useState('');
   const [registrationOpen, setRegistrationOpen] = useState(true);
+  const [resetOpen, setResetOpen] = useState(false);
 
   useEffect(() => {
     // Hide self-registration when the server has switched it off (production default).
-    api.get('/auth/config').then(({ data }) => setRegistrationOpen(Boolean(data.self_registration))).catch(() => {});
+    api.get('/auth/config').then(({ data }) => { setRegistrationOpen(Boolean(data.self_registration)); setResetOpen(Boolean(data.password_reset)); }).catch(() => {});
   }, []);
 
   const handleLogin = async (e) => {
@@ -144,7 +145,10 @@ export default function LoginPage() {
                     <Input id="login-email" type="email" placeholder="you@yourbusiness.com" autoComplete="email" autoFocus value={email} onChange={e => setEmail(e.target.value)} required data-testid="login-email" />
                   </div>
                   <div className="space-y-2">
-                    <Label htmlFor="login-password">Password</Label>
+                    <div className="flex items-center justify-between">
+                      <Label htmlFor="login-password">Password</Label>
+                      {resetOpen && <Link to="/forgot-password" className="text-xs text-blue-700 hover:underline" data-testid="forgot-link">Forgot password?</Link>}
+                    </div>
                     <div className="relative">
                       <Input id="login-password" type={showPassword ? 'text' : 'password'} placeholder="Your password" autoComplete="current-password" value={password} onChange={e => setPassword(e.target.value)} required data-testid="login-password" className="pr-10" />
                       <Button type="button" variant="ghost" size="icon" className="absolute right-1 top-1 h-8 w-8 text-zinc-500 hover:text-zinc-900" onClick={() => setShowPassword(value => !value)} aria-label={showPassword ? 'Hide password' : 'Show password'}>

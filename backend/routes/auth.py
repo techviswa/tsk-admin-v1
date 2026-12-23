@@ -1,12 +1,17 @@
 """Sign in, sign out, refresh, and two-step login (MFA). Mounted at /api/auth."""
 
 import base64
+import email_service
+import hashlib
+import html as html_lib
+import os
+import secrets
 import jwt as pyjwt
 import mfa as mfa_lib
 import qrcode
 from auth_guard import clear_failed_attempts, lockout_seconds_remaining, record_failed_attempt
 from bson import ObjectId
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from fastapi import APIRouter, HTTPException, Request, Response
 from io import BytesIO
 from platform_rbac import is_platform_staff, platform_permissions_for
@@ -70,7 +75,8 @@ async def login(req: LoginRequest, request: Request, response: Response):
 @auth_router.get("/config")
 async def auth_config():
     """Non-sensitive switches the login screen needs before anyone is signed in."""
-    return {"self_registration": self_registration_enabled(), "mfa_required_for_platform_staff": platform_mfa_required()}
+    return {"self_registration": self_registration_enabled(), "mfa_required_for_platform_staff": platform_mfa_required(),
+            "password_reset": email_service.configured()}
 
 @auth_router.post("/register")
 async def register(req: RegisterRequest, response: Response):
@@ -264,3 +270,145 @@ async def mfa_status(request: Request):
     user = await get_current_user(request)
     record = await db.user_mfa.find_one({"user_id": user["id"], "enabled": True}, {"_id": 0, "recovery_hashes": 1, "enrolled_at": 1})
     return {"enabled": bool(record), "enrolled_at": (record or {}).get("enrolled_at"), "recovery_codes_remaining": len((record or {}).get("recovery_hashes", [])), "required": platform_mfa_required() and is_platform_staff(user)}
+
+
+# ---- Passwords: forgot, reset, change -------------------------------------------------------
+# A reset link holds a random token; only its SHA-256 is stored, it works once, for 60 minutes.
+# Resetting or changing a password signs the account out everywhere else (token_version bump).
+# Two-step login still applies after a reset: the reset only replaces the password.
+
+
+RESET_TTL_MINUTES = 60
+RESET_LIMIT_PER_EMAIL_PER_HOUR = 3
+RESET_LIMIT_PER_IP_PER_HOUR = 10
+MIN_PASSWORD_LENGTH = 10
+FORGOT_REPLY = {"message": "If that email belongs to an account, a reset link is on its way. It works for 60 minutes."}
+
+
+class ForgotPasswordRequest(BaseModel):
+    email: str
+
+
+class ResetPasswordRequest(BaseModel):
+    token: str
+    password: str
+
+
+class ChangePasswordRequest(BaseModel):
+    current_password: str
+    new_password: str
+
+
+def _token_hash(token: str) -> str:
+    return hashlib.sha256(token.encode("utf-8")).hexdigest()
+
+
+def password_problem(password: str, email: str = "") -> Optional[str]:
+    if len(password or "") < MIN_PASSWORD_LENGTH:
+        return f"Password must be at least {MIN_PASSWORD_LENGTH} characters"
+    if len(password) > 200:
+        return "Password is too long"
+    if email and password.strip().lower() == email.strip().lower():
+        return "Password cannot be your email address"
+    return None
+
+
+def app_url() -> str:
+    url = (os.environ.get("FRONTEND_URL", "") or "http://localhost:3000").split(",")[0].strip()
+    return url.rstrip("/")
+
+
+def reset_email(name: str, link: str) -> tuple[str, str, str]:
+    subject = "Reset your Taskoora password"
+    text = (f"Hello {name or 'there'},\n\nSomeone asked to reset the password for your Taskoora admin account. "
+            f"To choose a new password, open this link within 60 minutes:\n\n{link}\n\n"
+            "If you did not ask for this, ignore this email. Your password stays the same.\n\nTaskoora\ncontact@taskoora.com")
+    body = (f"<p>Hello {html_lib.escape(name or 'there')},</p>"
+            "<p>Someone asked to reset the password for your Taskoora admin account. The button works for 60 minutes.</p>"
+            f"<p style=\"margin:24px 0\"><a href=\"{html_lib.escape(link)}\" style=\"background:#2563eb;color:#ffffff;padding:12px 20px;border-radius:6px;text-decoration:none;display:inline-block\">Choose a new password</a></p>"
+            "<p style=\"font-size:13px;color:#52525b\">If you did not ask for this, ignore this email. Your password stays the same.</p>")
+    return subject, text, email_service.wrap_html("Reset your password", body)
+
+
+@auth_router.post("/forgot-password")
+async def forgot_password(req: ForgotPasswordRequest, request: Request):
+    """Always gives the same answer, so it cannot be used to find out which emails have accounts."""
+    email = (req.email or "").lower().strip()
+    if not email or "@" not in email or len(email) > 254:
+        raise HTTPException(status_code=400, detail="Enter a valid email address")
+    if not email_service.configured():
+        raise HTTPException(status_code=503, detail="Password reset by email is not available yet. Ask a Taskoora administrator to reset your password.")
+    now = datetime.now(timezone.utc)
+    hour_ago = (now - timedelta(hours=1)).isoformat()
+    client_ip = client_ip_for(request)
+    if await db.password_resets.count_documents({"ip": client_ip, "created_at": {"$gte": hour_ago}}) >= RESET_LIMIT_PER_IP_PER_HOUR:
+        return FORGOT_REPLY
+    user = await db.users.find_one({"email": email}, {"_id": 0, "id": 1, "name": 1, "email": 1, "status": 1})
+    if not user or user.get("status") == "disabled":
+        await db.password_resets.insert_one({"id": str(ObjectId()), "user_id": None, "ip": client_ip, "created_at": now.isoformat(), "used_at": now.isoformat()})
+        return FORGOT_REPLY
+    if await db.password_resets.count_documents({"user_id": user["id"], "created_at": {"$gte": hour_ago}}) >= RESET_LIMIT_PER_EMAIL_PER_HOUR:
+        return FORGOT_REPLY
+    token = secrets.token_urlsafe(32)
+    await db.password_resets.insert_one({
+        "id": str(ObjectId()), "user_id": user["id"], "token_hash": _token_hash(token), "ip": client_ip,
+        "created_at": now.isoformat(), "expires_at": (now + timedelta(minutes=RESET_TTL_MINUTES)).isoformat(), "used_at": None})
+    subject, text, html = reset_email(user.get("name", ""), f"{app_url()}/reset-password?token={token}")
+    await email_service.send(user["email"], subject, text, html)
+    await create_audit_log(None, user["id"], user["email"], "password_reset_requested", "auth", user["id"], {"ip": client_ip})
+    return FORGOT_REPLY
+
+
+@auth_router.post("/reset-password")
+async def reset_password(req: ResetPasswordRequest, request: Request):
+    now = datetime.now(timezone.utc)
+    record = await db.password_resets.find_one({"token_hash": _token_hash(req.token or ""), "used_at": None}, {"_id": 0})
+    if not record or not record.get("user_id") or record.get("expires_at", "") < now.isoformat():
+        raise HTTPException(status_code=400, detail="This reset link has expired or was already used. Ask for a new one.")
+    user = await db.users.find_one({"id": record["user_id"]}, {"_id": 0, "id": 1, "email": 1, "status": 1})
+    if not user or user.get("status") == "disabled":
+        raise HTTPException(status_code=400, detail="This reset link has expired or was already used. Ask for a new one.")
+    problem = password_problem(req.password, user["email"])
+    if problem:
+        raise HTTPException(status_code=400, detail=problem)
+    claimed = await db.password_resets.update_one({"id": record["id"], "used_at": None}, {"$set": {"used_at": now.isoformat()}})
+    if not claimed.modified_count:
+        raise HTTPException(status_code=400, detail="This reset link has expired or was already used. Ask for a new one.")
+    await db.users.update_one({"id": user["id"]}, [{"$set": {
+        "password_hash": hash_password(req.password), "updated_at": now.isoformat(), "password_changed_at": now.isoformat(),
+        "token_version": {"$add": [{"$ifNull": ["$token_version", 0]}, 1]}}}])
+    await db.password_resets.update_many({"user_id": user["id"], "used_at": None}, {"$set": {"used_at": now.isoformat()}})
+    await clear_failed_attempts(db.login_attempts, user["email"], client_ip_for(request))
+    await create_audit_log(None, user["id"], user["email"], "password_reset", "auth", user["id"], {"ip": client_ip_for(request)})
+    return {"message": "Your password has been changed. Sign in with the new password."}
+
+
+@auth_router.post("/change-password")
+async def change_password(req: ChangePasswordRequest, request: Request, response: Response):
+    user = await get_current_user(request)
+    client_ip = client_ip_for(request)
+    wait = await lockout_seconds_remaining(db.login_attempts, user["email"], client_ip)
+    if wait:
+        raise HTTPException(status_code=429, detail=f"Too many attempts. Try again in {max(1, wait // 60)} minutes.")
+    stored = await db.users.find_one({"id": user["id"]}, {"_id": 0, "password_hash": 1})
+    if not stored or not verify_password(req.current_password, stored["password_hash"]):
+        await record_failed_attempt(db.login_attempts, user["email"], client_ip)
+        raise HTTPException(status_code=400, detail="Your current password is incorrect")
+    problem = password_problem(req.new_password, user["email"])
+    if problem:
+        raise HTTPException(status_code=400, detail=problem)
+    if verify_password(req.new_password, stored["password_hash"]):
+        raise HTTPException(status_code=400, detail="Choose a password different from your current one")
+    now = datetime.now(timezone.utc).isoformat()
+    await db.users.update_one({"id": user["id"]}, [{"$set": {
+        "password_hash": hash_password(req.new_password), "updated_at": now, "password_changed_at": now,
+        "token_version": {"$add": [{"$ifNull": ["$token_version", 0]}, 1]}}}])
+    fresh = await db.users.find_one({"id": user["id"]}, {"_id": 0, "token_version": 1})
+    token_version = (fresh or {}).get("token_version", 0)
+    # Other devices are signed out; this one gets new tokens so the person stays signed in here.
+    access = create_access_token(user["id"], user["email"], token_version)
+    refresh = create_refresh_token(user["id"], token_version)
+    set_auth_cookies(response, access, refresh)
+    await clear_failed_attempts(db.login_attempts, user["email"], client_ip)
+    await create_audit_log(None, user["id"], user["email"], "password_changed", "auth", user["id"], {"ip": client_ip})
+    return session_body({"message": "Password changed. Other devices have been signed out."}, access, refresh)
