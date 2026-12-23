@@ -3,7 +3,7 @@ import {
   ShoppingBag, Banknote, Tags, Percent, Wallet, Boxes, Layers, Truck, HandCoins, ChefHat, Table2,
   CalendarDays, QrCode, BellRing, MessageSquare, UserRound, CalendarClock, Repeat, IndianRupee, FileText,
   BadgeIndianRupee, Gift, Megaphone, Star, FileSpreadsheet, CalendarRange, Printer, DatabaseBackup, Plug,
-  HeartPulse, Activity, ShieldCheck, Blocks, Flag, Settings, Shield, LayoutGrid, Sparkles, PlusCircle, ArrowUpDown, Stethoscope,
+  HeartPulse, Activity, ShieldCheck, Blocks, Settings, Shield, LayoutGrid, Sparkles, PlusCircle, ArrowUpDown, Stethoscope,
 } from 'lucide-react';
 import { ROUTE_MODULES } from './moduleAccess';
 import { POS_OPERATIONS } from './posOperations';
@@ -110,11 +110,10 @@ export const NAV_GROUPS = [
       { path: '/pos-checkup', label: 'POS check-up', icon: Stethoscope, keywords: 'problem fix not syncing diagnose doctor broken' },
       { path: '/pos-bridge', label: 'POS connection', icon: Plug, moduleSlug: ROUTE_MODULES['/pos-bridge'], keywords: 'bridge sync refresh' },
       { path: '/system-health', label: 'System health', icon: HeartPulse, permission: 'audit.read', keywords: 'queues jobs status' },
-      { path: '/integrations', label: 'Integrations', icon: Plug, moduleSlug: ROUTE_MODULES['/integrations'] },
       { path: '/audit-logs', label: 'Activity log', icon: Activity, moduleSlug: ROUTE_MODULES['/audit-logs'], keywords: 'audit history who changed' },
       pos('audit-security', 'POS security log', ShieldCheck, 'audit_security'),
       { path: '/modules', label: 'Modules', icon: Blocks },
-      { path: '/feature-flags', label: 'Feature flags', icon: Flag, moduleSlug: ROUTE_MODULES['/feature-flags'] },
+      // Integrations and Feature flags are hidden until something acts on them: today they only store settings.
       { path: '/settings', label: 'Settings', icon: Settings, moduleSlug: ROUTE_MODULES['/settings'] },
     ],
   },

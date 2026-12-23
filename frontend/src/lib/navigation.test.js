@@ -28,3 +28,10 @@ test('the section of the open page is known, including record pages', () => {
   expect(groupForPath('/businesses/abc')).toBe('customers');
   expect(groupForPath('/')).toBe('home');
 });
+
+test('pages that only store settings nobody uses yet are not in the menu', () => {
+  const { ALL_NAV_ITEMS } = require('./navigation');
+  const paths = ALL_NAV_ITEMS.map(item => item.path);
+  expect(paths).not.toContain('/integrations');
+  expect(paths).not.toContain('/feature-flags');
+});

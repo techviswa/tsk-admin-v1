@@ -152,3 +152,13 @@ class EndpointTests(unittest.IsolatedAsyncioTestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class RecurringRevenueTests(unittest.TestCase):
+    def test_trials_are_not_revenue_and_yearly_counts_monthly(self):
+        from routes.control_center import monthly_recurring_revenue
+        plans = {"p": {"pricing": {"monthly": 999, "yearly": 9990}}}
+        subs = [{"status": "active", "plan_id": "p", "billing_cycle": "monthly"},
+                {"status": "active", "plan_id": "p", "billing_cycle": "yearly"},
+                {"status": "trial", "plan_id": "p", "billing_cycle": "monthly"}]
+        self.assertAlmostEqual(monthly_recurring_revenue(subs, plans), 999 + 832.5)

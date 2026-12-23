@@ -34,6 +34,18 @@ async def count_for_business(collection_name: str, business_id: Optional[str]) -
         query["source_present"] = {"$ne": False}
     return await db[collection_name].count_documents(query)
 
+
+def monthly_recurring_revenue(subscriptions, plan_by_id) -> float:
+    """Only paying customers count; free trials are not income yet. Yearly plans count as a twelfth per month."""
+    mrr = 0
+    for sub in subscriptions:
+        if sub.get("status") != "active":
+            continue
+        pricing = plan_by_id.get(sub.get("plan_id"), {}).get("pricing", {})
+        monthly, yearly = pricing.get("monthly", 0) or 0, pricing.get("yearly", 0) or 0
+        mrr += (yearly / 12) if sub.get("billing_cycle") == "yearly" and yearly else monthly
+    return mrr
+
 @control_center_router.get("/overview")
 async def get_control_center_overview(request: Request, business_id: Optional[str] = Query(None)):
     user = await get_current_user(request)
@@ -80,13 +92,7 @@ async def get_control_center_overview(request: Request, business_id: Optional[st
     plan_ids = list({sub.get("plan_id") for sub in active_subscriptions if sub.get("plan_id")})
     plans = await db.plans.find({"id": {"$in": plan_ids}}, {"_id": 0, "id": 1, "pricing": 1}).to_list(100) if plan_ids else []
     plan_by_id = {plan["id"]: plan for plan in plans}
-    mrr = 0
-    for sub in active_subscriptions:
-        plan = plan_by_id.get(sub.get("plan_id"), {})
-        pricing = plan.get("pricing", {})
-        monthly = pricing.get("monthly", 0)
-        yearly = pricing.get("yearly", 0)
-        mrr += (yearly / 12) if sub.get("billing_cycle") == "yearly" and yearly else monthly
+    mrr = monthly_recurring_revenue(active_subscriptions, plan_by_id)
 
     saas_modules = []
     for module in SAAS_CONTROL_MODULES:
