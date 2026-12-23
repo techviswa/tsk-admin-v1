@@ -28,6 +28,12 @@ def grace_days(environ=os.environ) -> int:
         return 7
 
 
+def scheduled_cancellation_rule(now: datetime):
+    """Subscriptions staff or owners chose to end "at the end of the paid period". Runs in every mode: it was asked for."""
+    return ({"status": {"$in": ["active", "renewal", "past_due", "trial", "trialing"]}, "cancel_at_period_end": True,
+             "current_period_end": {"$ne": None, "$lt": now.isoformat()}}, "cancelled")
+
+
 def expiry_rules(mode: str, now: datetime, grace: int):
     """(query, new_status) pairs. Timestamps are stored as UTC ISO strings, which sort chronologically."""
     now_iso = now.isoformat()
@@ -46,10 +52,9 @@ async def run_expiry(db, push_to_pos, record_event, audit, logger, now=None, env
     so both systems never disagree. A conditional update makes concurrent runs (several API instances) safe."""
     mode = expiry_mode(environ)
     result = {"mode": mode, "changed": 0, "failed": 0}
-    if mode == "off":
-        return result
     now = now or datetime.now(timezone.utc)
-    for query, new_status in expiry_rules(mode, now, grace_days(environ)):
+    rules = [scheduled_cancellation_rule(now)] + (expiry_rules(mode, now, grace_days(environ)) if mode != "off" else [])
+    for query, new_status in rules:
         rows = await db.subscriptions.find(query, {"_id": 0}).to_list(batch)
         for sub in rows:
             try:
@@ -60,7 +65,8 @@ async def run_expiry(db, push_to_pos, record_event, audit, logger, now=None, env
                 continue
             applied = await db.subscriptions.update_one(
                 {"id": sub["id"], "status": sub["status"]},
-                {"$set": {"status": new_status, "updated_at": now.isoformat()}},
+                {"$set": {"status": new_status, "updated_at": now.isoformat(),
+                          **({"cancelled_at": now.isoformat()} if new_status == "cancelled" else {})}},
             )
             if not applied.modified_count:
                 continue

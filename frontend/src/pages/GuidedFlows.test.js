@@ -131,3 +131,29 @@ test('a customer who pays automatically gets a payment link instead of a direct 
   expect(element.querySelector('[data-testid="payment-link"]').textContent).toContain('https://rzp.io/rzp/abc');
   expect(element.textContent).not.toContain('Plan changed to');
 });
+
+test('an owner email that belongs to someone else is checked before moving on', async () => {
+  let check = { status: 'not_allowed' };
+  api.get.mockImplementation(url => Promise.resolve({ data: url === '/plans' ? [{ id: 'p1', name: 'Starter', slug: 'starter', pricing: { monthly: 999 }, pos_plan: 'starter' }]
+    : url === '/businesses/owner-email-check' ? check : {} }));
+  api.post.mockResolvedValue({ data: { id: 'new1' } });
+  await act(async () => root.render(<NewBusinessWizard />));
+  await type(element.querySelector('#nb-name'), 'Dosa Hut');
+  await click(button('Continue'));
+  await type(element.querySelector('#nb-owner'), 'Ravi');
+  await type(element.querySelector('#nb-email'), 'ravi@dosahut.in');
+  await type(element.querySelector('#nb-pass'), 'dosahut2026');
+  await click(button('Continue'));
+  expect(element.querySelector('[data-testid="owner-not-allowed"]')).not.toBeNull();
+  expect(element.querySelector('#nb-email')).not.toBeNull();
+  check = { status: 'existing_owner', owner_name: 'Ravi', businesses: ['Dosa Hut Main'] };
+  await type(element.querySelector('#nb-email'), 'ravi@dosahut.com');
+  await click(button('Continue'));
+  expect(element.querySelector('[data-testid="owner-exists"]').textContent).toContain('Dosa Hut Main');
+  expect(element.querySelector('#nb-email')).not.toBeNull();
+  await click(element.querySelector('[data-testid="owner-exists"] input'));
+  await click(button('Continue'));
+  await click(button('Continue'));
+  await click(button('Create Dosa Hut'));
+  expect(api.post).toHaveBeenCalledWith('/businesses', expect.objectContaining({ owner_email: 'ravi@dosahut.com', confirm_existing_owner: true }));
+});
