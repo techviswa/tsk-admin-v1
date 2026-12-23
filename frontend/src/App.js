@@ -7,6 +7,7 @@ import { Toaster } from "@/components/ui/sonner";
 import { Lock } from "lucide-react";
 import LoginPage from "@/pages/LoginPage";
 import { ForgotPasswordPage, ResetPasswordPage } from "@/pages/PasswordResetPages";
+import TeamPage from "@/pages/TeamPage";
 import DashboardLayout, { useBusiness } from "@/components/layout/DashboardLayout";
 import { POS_OPERATIONS } from "@/lib/posOperations";
 import { POS_RESOURCE_MODULES, ROUTE_MODULES } from "@/lib/moduleAccess";
@@ -126,6 +127,7 @@ function App() {
             <Route path="integrations" element={<ModuleGate moduleSlug={ROUTE_MODULES['/integrations']}><IntegrationsPage /></ModuleGate>} />
             <Route path="pos-bridge" element={<ModuleGate moduleSlug={ROUTE_MODULES['/pos-bridge']}><POSBridgePage /></ModuleGate>} />
             <Route path="security" element={<SecurityPage />} />
+            <Route path="team" element={<TeamPage />} />
             <Route path="plans" element={<PlansPage />} />
             <Route path="subscriptions" element={<ModuleGate moduleSlug={ROUTE_MODULES['/subscriptions']}><SubscriptionsPage /></ModuleGate>} />
             <Route path="business-control" element={<BusinessControlPage />} />

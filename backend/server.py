@@ -97,6 +97,7 @@ from core.models import (
     UserUpdate,
 )
 from routes.auth import MfaReset, auth_router
+from routes.team import team_router
 from core.pos_read_scope import POS_ADMIN_RESOURCES, pos_business_filter, pos_read_filter
 from routes.audit_logs import audit_router
 from core.database import client, db
@@ -5019,6 +5020,7 @@ api_router.include_router(pos_admin_router)
 api_router.include_router(control_center_router)
 api_router.include_router(pos_bridge_router)
 api_router.include_router(dashboard_router)
+api_router.include_router(team_router)
 app.include_router(api_router)
 
 # ===================================================================

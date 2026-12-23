@@ -3,7 +3,7 @@ import {
   ShoppingBag, Banknote, Tags, Percent, Wallet, Boxes, Layers, Truck, HandCoins, ChefHat, Table2,
   CalendarDays, QrCode, BellRing, MessageSquare, UserRound, CalendarClock, Repeat, IndianRupee, FileText,
   BadgeIndianRupee, Gift, Megaphone, Star, FileSpreadsheet, CalendarRange, Printer, DatabaseBackup, Plug,
-  HeartPulse, Activity, ShieldCheck, Blocks, Settings, Shield, LayoutGrid, Sparkles, PlusCircle, ArrowUpDown, Stethoscope,
+  HeartPulse, Activity, ShieldCheck, Blocks, Settings, Shield, LayoutGrid, Sparkles, PlusCircle, ArrowUpDown, Stethoscope, UserPlus,
 } from 'lucide-react';
 import { ROUTE_MODULES } from './moduleAccess';
 import { POS_OPERATIONS } from './posOperations';
@@ -109,6 +109,7 @@ export const NAV_GROUPS = [
       pos('backup-status', 'Backups', DatabaseBackup),
       { path: '/pos-checkup', label: 'POS check-up', icon: Stethoscope, keywords: 'problem fix not syncing diagnose doctor broken' },
       { path: '/pos-bridge', label: 'POS connection', icon: Plug, moduleSlug: ROUTE_MODULES['/pos-bridge'], keywords: 'bridge sync refresh' },
+      { path: '/team', label: 'Taskoora team', icon: UserPlus, permission: 'team.manage', keywords: 'staff invite people employees add account users colleagues' },
       { path: '/system-health', label: 'System health', icon: HeartPulse, permission: 'audit.read', keywords: 'queues jobs status' },
       { path: '/audit-logs', label: 'Activity log', icon: Activity, moduleSlug: ROUTE_MODULES['/audit-logs'], keywords: 'audit history who changed' },
       pos('audit-security', 'POS security log', ShieldCheck, 'audit_security'),
