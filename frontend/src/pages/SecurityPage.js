@@ -8,6 +8,7 @@ import { Label } from '@/components/ui/label';
 import { Badge } from '@/components/ui/badge';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import { ShieldCheck, ShieldAlert } from 'lucide-react';
+import ChangePasswordCard from '@/components/ChangePasswordCard';
 
 export default function SecurityPage() {
   const { user, refreshUser } = useAuth();
@@ -78,6 +79,8 @@ export default function SecurityPage() {
           <span>Two-factor authentication is mandatory for platform staff. Set it up to continue using AdminCore.</span>
         </div>
       )}
+
+      <ChangePasswordCard />
 
       <Card className="border-zinc-200 shadow-sm">
         <CardHeader>

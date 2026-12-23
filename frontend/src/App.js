@@ -6,6 +6,7 @@ import { isPlatformStaff } from "@/lib/permissions";
 import { Toaster } from "@/components/ui/sonner";
 import { Lock } from "lucide-react";
 import LoginPage from "@/pages/LoginPage";
+import { ForgotPasswordPage, ResetPasswordPage } from "@/pages/PasswordResetPages";
 import DashboardLayout, { useBusiness } from "@/components/layout/DashboardLayout";
 import { POS_OPERATIONS } from "@/lib/posOperations";
 import { POS_RESOURCE_MODULES, ROUTE_MODULES } from "@/lib/moduleAccess";
@@ -108,6 +109,8 @@ function App() {
         <Suspense fallback={<PageLoading />}>
         <Routes>
           <Route path="/login" element={<LoginPage />} />
+          <Route path="/forgot-password" element={<ForgotPasswordPage />} />
+          <Route path="/reset-password" element={<ResetPasswordPage />} />
           <Route path="/" element={<ProtectedRoute><DashboardLayout /></ProtectedRoute>}>
             <Route index element={<DashboardPage />} />
             <Route path="control-center" element={<ControlCenterPage />} />

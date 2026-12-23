@@ -14,6 +14,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { CheckCircle2, AlertTriangle, RefreshCw, SlidersHorizontal, CloudOff } from 'lucide-react';
+import { planLabel } from '@/lib/wording';
 
 export const FEATURE_LABELS = {
   billing: 'Billing',
@@ -233,7 +234,7 @@ export default function BusinessControlPage() {
               </div>
               <div>
                 <p className="text-xs text-zinc-500">Plan the POS should run</p>
-                <p className="text-sm font-medium text-zinc-900 capitalize">{control.desired?.plan || '—'}</p>
+                <p className="text-sm font-medium text-zinc-900 ">{planLabel(control.desired?.plan)}</p>
               </div>
               <div>
                 <p className="text-xs text-zinc-500">Plan the POS reports</p>
