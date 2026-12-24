@@ -49,6 +49,7 @@ from pos_retry import retry_after_seconds, rate_limit_delay
 import subscription_lifecycle
 import subscription_dates
 import backups
+import uptime_watch
 import billing_emails
 import email_service
 import saas_billing
@@ -224,6 +225,15 @@ async def backup_run_now(request: Request):
         raise HTTPException(status_code=502, detail={"code": "BACKUP_FAILED", "message": str(exc)})
     await create_audit_log(None, user["id"], user["email"], "backup_run", "settings", run["id"], {"key": run["key"], "bytes": run["bytes"]})
     return run
+
+
+
+@api_router.get('/operations/uptime')
+async def uptime_status(request: Request):
+    """What AdminCore sees of the POS (checked every 5 minutes)."""
+    user = await get_current_user(request)
+    require_platform_permission(user, 'audit.read')
+    return {"monitors": await uptime_watch.status(db), "alerts_to": bool(uptime_watch.alert_address())}
 
 
 @api_router.get('/operations/health')
@@ -5520,6 +5530,7 @@ async def startup():
         start_background(PosReconciler(db, pos_sync_worker, tuple(POS_BRIDGE_RESOURCES), interval).run_forever())
     start_background(pos_entitlement_reconciliation_worker())
     start_background(backups.worker(db, logger))
+    start_background(uptime_watch.worker(db, logger))
     start_background(pos_profile_updates.worker.run_forever())
     start_background(pos_product_commands.worker.run_forever())
     start_background(pos_product_commands.recover_forever())
