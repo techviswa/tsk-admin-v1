@@ -96,7 +96,7 @@ from core.models import (
     UserCreate,
     UserUpdate,
 )
-from routes.auth import MfaReset, auth_router
+from routes.auth import MfaReset, auth_router, send_security_notice
 from routes.team import team_router
 from core.pos_read_scope import POS_ADMIN_RESOURCES, pos_business_filter, pos_read_filter
 from routes.audit_logs import audit_router
@@ -1794,14 +1794,15 @@ async def reset_user_mfa(user_id: str, data: MfaReset, request: Request):
     if user_id == user["id"]:
         raise HTTPException(status_code=400, detail="Use the disable flow for your own account")
     reason = require_reason(data.reason)
-    target = await db.users.find_one({"id": user_id}, {"_id": 0, "email": 1})
+    target = await db.users.find_one({"id": user_id}, {"_id": 0, "email": 1, "name": 1})
     if not target:
         raise HTTPException(status_code=404, detail="User not found")
     await db.user_mfa.delete_one({"user_id": user_id})
     # Whoever held the old factor must sign in again.
     await db.users.update_one({"id": user_id}, {"$inc": {"token_version": 1}})
     await create_audit_log(None, user["id"], user["email"], "mfa_reset", "user", user_id, {"target": target.get("email"), "reason": reason})
-    return {"message": "Two-factor authentication reset"}
+    send_security_notice(target.get("email"), target.get("name"), "mfa_reset")
+    return {"message": "Two-step login reset"}
 
 @user_router.delete("/{user_id}")
 async def delete_user(user_id: str, request: Request):
@@ -2092,7 +2093,7 @@ async def record_manual_payment(sub_id: str, data: ManualPaymentCreate, request:
         receipt_to, _ = await billing_emails.owner_email_for(db, sub["business_id"])
         if receipt_to:
             # Sent in the background so a slow mail server never holds up the person recording the payment.
-            asyncio.create_task(billing_emails.send_payment_receipt(db, sub["business_id"], dict(payment), logger))
+            email_service.keep_until_done(billing_emails.send_payment_receipt(db, sub["business_id"], dict(payment), logger))
     return {"payment": payment, "receipt_emailed_to": receipt_to,
             "subscription": await db.subscriptions.find_one({"id": sub_id}, {"_id": 0})}
 

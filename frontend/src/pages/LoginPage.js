@@ -106,8 +106,8 @@ export default function LoginPage() {
             {mfaToken ? (
               <form onSubmit={handleMfa} className="space-y-4" data-testid="mfa-form">
                 <div>
-                  <h2 className="text-lg font-semibold text-zinc-900">Two-factor authentication</h2>
-                  <p className="text-sm text-zinc-500">Enter the 6-digit code from your authenticator app, or a recovery code.</p>
+                  <h2 className="text-lg font-semibold text-zinc-900">Two-step login</h2>
+                  <p className="text-sm text-zinc-500">Open the authenticator app on your phone and type the 6-digit code for Taskoora. Lost your phone? Type one of your recovery codes instead.</p>
                 </div>
                 {error && (
                   <div className="flex items-center gap-2 text-sm text-red-600 bg-red-50 border border-red-200 rounded-md px-3 py-2" data-testid="auth-error">

@@ -88,6 +88,23 @@ async def send(to: str, subject: str, text: str, html: str | None = None, *, rai
         return False
 
 
+_background = set()
+
+
+def send_later(to: str, subject: str, text: str, html: str | None = None) -> None:
+    """Send without making the person wait. A reference is kept until it finishes: asyncio only holds
+    weak references to tasks, so an unreferenced task can disappear before the email goes out."""
+    task = asyncio.create_task(send(to, subject, text, html))
+    _background.add(task)
+    task.add_done_callback(_background.discard)
+
+
+def keep_until_done(coro) -> None:
+    task = asyncio.create_task(coro)
+    _background.add(task)
+    task.add_done_callback(_background.discard)
+
+
 def wrap_html(title: str, body_html: str) -> str:
     """A plain, readable layout that works in every mail app."""
     return (
