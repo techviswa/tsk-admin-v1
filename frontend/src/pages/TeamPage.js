@@ -9,7 +9,7 @@ import { Badge } from '@/components/ui/badge';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
-import { MoreHorizontal, UserPlus, Mail, Power, UserCog } from 'lucide-react';
+import { MoreHorizontal, UserPlus, Mail, Power, UserCog, ShieldOff } from 'lucide-react';
 
 export const ROLE_HELP = {
   platform_admin: 'Everything, including the team and money settings',
@@ -32,6 +32,8 @@ export default function TeamPage() {
   const [inviteOpen, setInviteOpen] = useState(false);
   const [form, setForm] = useState({ name: '', email: '', role: 'platform_operations' });
   const [roleFor, setRoleFor] = useState(null);
+  const [resetFor, setResetFor] = useState(null);
+  const [reason, setReason] = useState('');
   const [busy, setBusy] = useState(false);
 
   const load = useCallback(async () => {
@@ -52,6 +54,15 @@ export default function TeamPage() {
     });
   };
   const update = (member, change, message) => run(async () => { await api.patch(`/team/${member.id}`, change); toast.success(message); });
+  const resetMfa = (e) => {
+    e.preventDefault();
+    const m = resetFor;
+    run(async () => {
+      await api.post(`/users/${m.id}/mfa/reset`, { reason });
+      toast.success(`Two-step login reset for ${m.name}. They were signed out and can set it up again.`);
+      setResetFor(null); setReason('');
+    });
+  };
   const sendLink = (member) => run(async () => { const { data: res } = await api.post(`/team/${member.id}/send-link`); toast.success(`Link emailed to ${res.sent_to}`); });
 
   const roles = data?.roles || [];
@@ -91,6 +102,7 @@ export default function TeamPage() {
                           <DropdownMenuContent align="end" className="w-52">
                             <DropdownMenuItem onClick={() => setRoleFor(m)}><UserCog className="h-3.5 w-3.5 mr-2" />Change role</DropdownMenuItem>
                             {m.status !== 'disabled' && <DropdownMenuItem onClick={() => sendLink(m)}><Mail className="h-3.5 w-3.5 mr-2" />{m.invite_pending ? 'Resend invitation' : 'Send sign-in link'}</DropdownMenuItem>}
+                            {m.mfa_enabled && <DropdownMenuItem onClick={() => setResetFor(m)}><ShieldOff className="h-3.5 w-3.5 mr-2" />Reset two-step login</DropdownMenuItem>}
                             <DropdownMenuSeparator />
                             {m.status === 'disabled'
                               ? <DropdownMenuItem onClick={() => update(m, { status: 'active' }, `${m.name} can sign in again`)}><Power className="h-3.5 w-3.5 mr-2" />Switch access back on</DropdownMenuItem>
@@ -123,6 +135,23 @@ export default function TeamPage() {
               <p className="text-xs text-zinc-500">{ROLE_HELP[form.role]}</p>
             </div>
             <DialogFooter><Button type="submit" disabled={busy}>{busy ? 'Sending…' : 'Send invitation'}</Button></DialogFooter>
+          </form>
+        </DialogContent>
+      </Dialog>
+
+      <Dialog open={Boolean(resetFor)} onOpenChange={open => { if (!open) { setResetFor(null); setReason(''); } }}>
+        <DialogContent data-testid="mfa-reset-dialog">
+          <DialogHeader>
+            <DialogTitle>Reset two-step login for {resetFor?.name}?</DialogTitle>
+            <DialogDescription>Use this when they lost their phone and their recovery codes. They are signed out, get an email about it, and set two-step login up again with their password.</DialogDescription>
+          </DialogHeader>
+          <form onSubmit={resetMfa} className="space-y-3">
+            <div className="space-y-1.5">
+              <Label htmlFor="mfa-reset-reason">Reason (kept in the activity log)</Label>
+              <Input id="mfa-reset-reason" required minLength={5} placeholder="e.g. Lost phone, confirmed by call" value={reason} onChange={e => setReason(e.target.value)} />
+            </div>
+            <p className="text-xs text-amber-800">Only do this after confirming it is really them, for example by phone. Otherwise someone with their password could take over the account.</p>
+            <DialogFooter><Button type="submit" variant="outline" className="text-red-600 border-red-200" disabled={busy}>Reset two-step login</Button></DialogFooter>
           </form>
         </DialogContent>
       </Dialog>

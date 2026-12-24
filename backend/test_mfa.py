@@ -1,3 +1,4 @@
+import asyncio
 import os
 import unittest
 from types import SimpleNamespace
@@ -198,6 +199,33 @@ class MfaFlowTests(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(self.session_cookie_set(response))
         with self.assertRaises(server.HTTPException):
             await verify()
+
+    async def test_new_recovery_codes_replace_the_old_ones(self):
+        secret, old_codes, access = await self.enroll()
+        with self.assertRaises(server.HTTPException) as wrong:
+            await routes.auth.mfa_new_recovery_codes(routes.auth.MfaCode(code="000000"), self.request(token=access))
+        self.assertEqual(wrong.exception.status_code, 400)
+        self.now += 60
+        fresh = (await routes.auth.mfa_new_recovery_codes(routes.auth.MfaCode(code=self.code_at(secret, self.now)), self.request(token=access)))["recovery_codes"]
+        self.assertEqual(len(fresh), len(old_codes))
+        self.assertTrue(set(fresh).isdisjoint(old_codes))
+        mfa_token = core.security.create_mfa_token("u1", "root@x.com")
+        with self.assertRaises(server.HTTPException):
+            await routes.auth.mfa_verify(routes.auth.MfaVerifyRequest(mfa_token=mfa_token, code=old_codes[0]), self.request("/api/auth/mfa/verify"), server.Response())
+        result = await routes.auth.mfa_verify(routes.auth.MfaVerifyRequest(mfa_token=mfa_token, code=fresh[0]), self.request("/api/auth/mfa/verify"), server.Response())
+        self.assertEqual(result["user"]["id"], "u1")
+
+    async def test_turning_it_on_emails_a_security_notice(self):
+        import email_service
+        sent = []
+
+        async def fake_send(to, subject, text, html=None, **_):
+            sent.append((to, subject))
+            return True
+        with patch.dict(os.environ, {"SMTP_USERNAME": "contact@taskoora.com", "SMTP_PASSWORD": "x"}), patch.object(email_service, "send", side_effect=fake_send):
+            await self.enroll()
+            await asyncio.sleep(0)
+        self.assertEqual(sent, [("root@x.com", "Taskoora security: two-step login is now on")])
 
     async def test_brute_forcing_the_code_locks_the_account_out(self):
         await self.enroll()

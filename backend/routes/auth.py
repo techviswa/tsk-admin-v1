@@ -166,6 +166,29 @@ class MfaDisable(BaseModel):
 class MfaReset(BaseModel):
     reason: str
 
+SECURITY_NOTICES = {
+    "mfa_enabled": ("Two-step login is now on", "Two-step login was turned on for your Taskoora account. From now on you need your authenticator app to sign in."),
+    "mfa_disabled": ("Two-step login was turned off", "Two-step login was turned off for your Taskoora account. Only your password is needed to sign in now."),
+    "mfa_reset": ("Two-step login was reset", "A Taskoora administrator reset two-step login on your account, for example after a lost phone. You were signed out everywhere; set it up again on the Account security page."),
+    "recovery_codes_renewed": ("New recovery codes were made", "New recovery codes were made for your Taskoora account. The old ones no longer work."),
+    "password_changed": ("Your password was changed", "The password for your Taskoora account was changed, and other devices were signed out."),
+    "password_reset": ("Your password was reset", "The password for your Taskoora account was reset with an email link, and every device was signed out."),
+}
+
+
+def send_security_notice(email: str, name: str, event: str) -> None:
+    """Tell the account owner about a security change, in the background. If it was not them, they can act."""
+    if event not in SECURITY_NOTICES or not email_service.configured():
+        return
+    title, sentence = SECURITY_NOTICES[event]
+    when = datetime.now(timezone.utc).astimezone(timezone(timedelta(hours=5, minutes=30))).strftime("%d %b %Y, %I:%M %p IST")
+    warning = "If this was not you, reply to this email or call +91 79938 87666 straight away."
+    text = f"Hello {name or 'there'},\n\n{sentence}\n\nWhen: {when}\n\n{warning}\n\nTaskoora"
+    body = (f"<p>Hello {html_lib.escape(name or 'there')},</p><p>{html_lib.escape(sentence)}</p>"
+            f"<p style=\"color:#52525b;font-size:13px\">When: {when}</p><p><b>{html_lib.escape(warning)}</b></p>")
+    email_service.send_later(email, f"Taskoora security: {title.lower()}", text, email_service.wrap_html(title, body))
+
+
 def _mfa_qr_data_uri(uri: str) -> Optional[str]:
     try:
         buffer = BytesIO()
@@ -250,7 +273,27 @@ async def mfa_enable(req: MfaCode, request: Request):
         "$set": {"enabled": True, "secret_enc": mfa_lib.encrypt_secret(secret), "last_step": step, "recovery_hashes": hashes, "enrolled_at": datetime.now(timezone.utc).isoformat()},
         "$unset": {"pending_secret_enc": ""}})
     await create_audit_log(None, user["id"], user["email"], "mfa_enabled", "auth", user["id"])
+    send_security_notice(user["email"], user.get("name"), "mfa_enabled")
     return {"enabled": True, "recovery_codes": codes}
+
+
+@auth_router.post("/mfa/recovery-codes")
+async def mfa_new_recovery_codes(req: MfaCode, request: Request):
+    """Replace all recovery codes. Needs a current authenticator (or recovery) code."""
+    user = await get_current_user(request)
+    client_ip = client_ip_for(request)
+    if await lockout_seconds_remaining(db.login_attempts, user["email"], client_ip):
+        raise HTTPException(status_code=429, detail="Too many attempts. Try again later.")
+    if not await db.user_mfa.find_one({"user_id": user["id"], "enabled": True}, {"_id": 1}):
+        raise HTTPException(status_code=409, detail="Two-step login is not on")
+    if not await _check_second_factor(user["id"], req.code):
+        await record_failed_attempt(db.login_attempts, user["email"], client_ip)
+        raise HTTPException(status_code=400, detail="That code is not valid")
+    codes, hashes = mfa_lib.new_recovery_codes()
+    await db.user_mfa.update_one({"user_id": user["id"], "enabled": True}, {"$set": {"recovery_hashes": hashes}})
+    await create_audit_log(None, user["id"], user["email"], "recovery_codes_renewed", "auth", user["id"])
+    send_security_notice(user["email"], user.get("name"), "recovery_codes_renewed")
+    return {"recovery_codes": codes}
 
 @auth_router.post("/mfa/disable")
 async def mfa_disable(req: MfaDisable, request: Request):
@@ -263,6 +306,7 @@ async def mfa_disable(req: MfaDisable, request: Request):
         raise HTTPException(status_code=401, detail="Password or verification code is incorrect")
     await db.user_mfa.delete_one({"user_id": user["id"]})
     await create_audit_log(None, user["id"], user["email"], "mfa_disabled", "auth", user["id"])
+    send_security_notice(user["email"], user.get("name"), "mfa_disabled")
     return {"enabled": False}
 
 @auth_router.get("/mfa/status")
@@ -365,7 +409,7 @@ async def reset_password(req: ResetPasswordRequest, request: Request):
     record = await db.password_resets.find_one({"token_hash": _token_hash(req.token or ""), "used_at": None}, {"_id": 0})
     if not record or not record.get("user_id") or record.get("expires_at", "") < now.isoformat():
         raise HTTPException(status_code=400, detail="This reset link has expired or was already used. Ask for a new one.")
-    user = await db.users.find_one({"id": record["user_id"]}, {"_id": 0, "id": 1, "email": 1, "status": 1})
+    user = await db.users.find_one({"id": record["user_id"]}, {"_id": 0, "id": 1, "email": 1, "name": 1, "status": 1})
     if not user or user.get("status") == "disabled":
         raise HTTPException(status_code=400, detail="This reset link has expired or was already used. Ask for a new one.")
     problem = password_problem(req.password, user["email"])
@@ -381,6 +425,8 @@ async def reset_password(req: ResetPasswordRequest, request: Request):
     await db.password_resets.update_many({"user_id": user["id"], "used_at": None}, {"$set": {"used_at": now.isoformat()}})
     await clear_failed_attempts(db.login_attempts, user["email"], client_ip_for(request))
     await create_audit_log(None, user["id"], user["email"], "password_reset", "auth", user["id"], {"ip": client_ip_for(request)})
+    if record.get("kind") != "invite":  # choosing a first password after an invitation is not a security change
+        send_security_notice(user["email"], user.get("name"), "password_reset")
     return {"message": "Your password has been changed. Sign in with the new password."}
 
 
@@ -412,4 +458,5 @@ async def change_password(req: ChangePasswordRequest, request: Request, response
     set_auth_cookies(response, access, refresh)
     await clear_failed_attempts(db.login_attempts, user["email"], client_ip)
     await create_audit_log(None, user["id"], user["email"], "password_changed", "auth", user["id"], {"ip": client_ip})
+    send_security_notice(user["email"], user.get("name"), "password_changed")
     return session_body({"message": "Password changed. Other devices have been signed out."}, access, refresh)
