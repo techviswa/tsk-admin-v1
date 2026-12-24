@@ -5483,6 +5483,17 @@ async def run_startup_maintenance():
     else:
         logger.info("Database indexes created")
 
+BACKGROUND_TASKS: set = set()
+
+
+def start_background(coro) -> asyncio.Task:
+    """Start a long-running worker and keep a reference, so it is not garbage-collected and can be stopped cleanly."""
+    task = asyncio.create_task(coro)
+    BACKGROUND_TASKS.add(task)
+    task.add_done_callback(BACKGROUND_TASKS.discard)
+    return task
+
+
 @app.on_event("startup")
 async def startup():
     if not PRODUCTION_CONFIG_STATUS.get("ok", True):
@@ -5499,23 +5510,23 @@ async def startup():
         except Exception as exc:
             logger.exception("Startup maintenance failed after API boot: %s", exc)
 
-    asyncio.create_task(maintenance_task())
+    start_background(maintenance_task())
     if POS_PROVISIONING_WORKER_ENABLED:
-        asyncio.create_task(pos_provisioning_worker())
-    asyncio.create_task(pos_sync_worker.run_forever())
-    asyncio.create_task(pos_privacy_worker.run_forever())
+        start_background(pos_provisioning_worker())
+    start_background(pos_sync_worker.run_forever())
+    start_background(pos_privacy_worker.run_forever())
     if POS_CORE_API_BASE_URL:
         interval = int(os.environ.get("POS_RECONCILE_INTERVAL_SECONDS", "600"))
-        asyncio.create_task(PosReconciler(db, pos_sync_worker, tuple(POS_BRIDGE_RESOURCES), interval).run_forever())
-    asyncio.create_task(pos_entitlement_reconciliation_worker())
-    asyncio.create_task(backups.worker(db, logger))
-    asyncio.create_task(pos_profile_updates.worker.run_forever())
-    asyncio.create_task(pos_product_commands.worker.run_forever())
-    asyncio.create_task(pos_product_commands.recover_forever())
-    asyncio.create_task(pos_outlet_commands.worker.run_forever())
-    asyncio.create_task(pos_outlet_commands.recover_forever())
+        start_background(PosReconciler(db, pos_sync_worker, tuple(POS_BRIDGE_RESOURCES), interval).run_forever())
+    start_background(pos_entitlement_reconciliation_worker())
+    start_background(backups.worker(db, logger))
+    start_background(pos_profile_updates.worker.run_forever())
+    start_background(pos_product_commands.worker.run_forever())
+    start_background(pos_product_commands.recover_forever())
+    start_background(pos_outlet_commands.worker.run_forever())
+    start_background(pos_outlet_commands.recover_forever())
     if subscription_lifecycle.expiry_mode() != "off":
-        asyncio.create_task(subscription_expiry_worker())
+        start_background(subscription_expiry_worker())
     logger.info("AdminCore API startup ready")
 
 SUBSCRIPTION_EXPIRY_INTERVAL_SECONDS = max(60, int(os.environ.get("SUBSCRIPTION_EXPIRY_INTERVAL_SECONDS", "3600")))
@@ -5671,5 +5682,11 @@ app.add_middleware(
 # ===================================================================
 @app.on_event("shutdown")
 async def shutdown_db_client():
+    # Stop the background workers before closing the database; otherwise each update logs
+    # "Cannot use MongoClient after close" errors from workers still running on the old copy.
+    for task in BACKGROUND_TASKS:
+        task.cancel()
+    if BACKGROUND_TASKS:
+        await asyncio.wait(list(BACKGROUND_TASKS), timeout=10)
     client.close()
 
