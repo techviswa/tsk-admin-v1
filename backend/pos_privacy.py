@@ -13,6 +13,34 @@ TEXT_KEYS = {'notes', 'note', 'special_requests', 'specialRequests', 'comment', 
              'deliveryInstructions', 'customer_notes', 'customerNotes'}
 
 
+def digest_key_id(secret):
+    """Same 16-character label the POS stores on each erasure marker (digest_key_id)."""
+    return hashlib.sha256(str(secret).encode()).hexdigest()[:16]
+
+
+def _split(value):
+    return [item.strip() for item in str(value or '').split(',') if item.strip()]
+
+
+def privacy_secrets(environ, bridge_key):
+    """Choose the secret for erased customers' phone/email digests.
+
+    PRIVACY_DIGEST_SECRET (same value as on the POS) becomes the current secret. The bridge key is
+    kept as a previous secret, because markers made before the switch were keyed with it.
+    Returns (current, previous, problem); problem is a plain sentence when the setting is unusable.
+    """
+    configured = str(environ.get('PRIVACY_DIGEST_SECRET') or '').strip()
+    previous = _split(environ.get('PRIVACY_DIGEST_PREVIOUS_SECRETS')) + _split(environ.get('POS_PRIVACY_PREVIOUS_KEYS'))
+    problem = None
+    if configured and len(configured) < 32:
+        problem = 'PRIVACY_DIGEST_SECRET must be at least 32 characters; still using the bridge key'
+    elif configured and configured == bridge_key:
+        problem = 'PRIVACY_DIGEST_SECRET must differ from the bridge key; still using the bridge key'
+    if configured and not problem:
+        return configured, [bridge_key, *previous], None
+    return bridge_key, previous, problem
+
+
 def contact_digest(kind, value, secret):
     normalized = re.sub(r'\D', '', str(value or '')) if kind == 'phone' else str(value or '').strip().lower()
     return hmac.new(secret.encode(), f'{kind}:{normalized}'.encode(), hashlib.sha256).hexdigest() if normalized else None
@@ -102,12 +130,24 @@ def sanitize_projection(row, markers, secret, *, customer=False):
 class ProjectionPrivacy:
     def __init__(self, db, secret, collections, previous_keys=()):
         self.db, self.secret, self.collections = db, secret, tuple(set(collections))
-        self.digest_keys = {hashlib.sha256(key.encode()).hexdigest()[:16]: key for key in (secret, *previous_keys) if key}
+        self.digest_keys = {}
+        for key in (secret, *previous_keys):
+            if key and digest_key_id(key) not in self.digest_keys:
+                self.digest_keys[digest_key_id(key)] = key
+
+    def erased_ids(self, external_id):
+        """Stored ID for an erased customer: current secret first, then every older one.
+
+        Rows stored under an older secret are found through the later IDs and moved to the first.
+        """
+        ids = ['erased-' + hmac.new(key.encode(), str(external_id).encode(), hashlib.sha256).hexdigest()
+               for key in self.digest_keys.values()]
+        return list(dict.fromkeys(ids))
 
     def attach_digest_key(self, marker):
         identity = marker.get('digest_key_id')
         if identity and identity not in self.digest_keys:
-            raise ValueError('A retained privacy marker needs its previous bridge key configured; erasure remains unfinished')
+            raise ValueError('An erasure marker was made with a secret this server does not have; set PRIVACY_DIGEST_PREVIOUS_SECRETS. Erasure remains unfinished')
         return {**marker, '_digest_secret': self.digest_keys.get(identity, self.secret),
                 '_digest_secrets': (self.digest_keys[identity],) if identity else tuple(self.digest_keys.values())}
 

@@ -26,7 +26,7 @@ from pymongo import ReturnDocument
 from pymongo.errors import PyMongoError, DuplicateKeyError
 from pos_sync_worker import PosSyncWorker
 from pos_operations import OPERATIONS, register_operations, reconcile_snapshot
-from pos_privacy import ProjectionPrivacy
+from pos_privacy import ProjectionPrivacy, privacy_secrets
 from pos_export_client import await_export
 from operations_health import queue_health
 from pos_projection import (
@@ -3066,9 +3066,15 @@ POS_BRIDGE_RESOURCES['privacy-erasures'] = {
     'label': 'Privacy erasures', 'internal_only': True,
 }
 
+_privacy_problem_logged = False
+
 def projection_privacy():
-    previous = tuple(value.strip() for value in os.environ.get('POS_PRIVACY_PREVIOUS_KEYS', '').split(',') if value.strip())
-    return ProjectionPrivacy(db, POS_CORE_API_KEY, [config['collection'] for config in POS_ADMIN_RESOURCES.values()], previous)
+    global _privacy_problem_logged
+    current, previous, problem = privacy_secrets(os.environ, POS_CORE_API_KEY)
+    if problem and not _privacy_problem_logged:
+        _privacy_problem_logged = True
+        logger.error("Privacy digest secret not used: %s", problem)
+    return ProjectionPrivacy(db, current, [config['collection'] for config in POS_ADMIN_RESOURCES.values()], previous)
 
 def pos_bridge_resource(resource: str) -> dict:
     if resource == "staff":
@@ -4408,11 +4414,15 @@ async def persist_bridge_pos_record(config: dict, row: dict, business_id: Option
     external_id = external_id_for(row)
     collection = db[config["collection"]]
     target_business_id = business_id or row.get("business_id") or row.get("businessId") or ""
-    row = await projection_privacy().sanitize(row, target_business_id, customer=config.get('collection') in {'pos_customers', 'pos_customer_profiles'})
+    privacy = projection_privacy()
+    row = await privacy.sanitize(row, target_business_id, customer=config.get('collection') in {'pos_customers', 'pos_customer_profiles'})
+    lookup_ids = [external_id]
     if row.get('privacy_erased') and config.get('collection') in {'pos_customers', 'pos_customer_profiles'}:
-        external_id = 'erased-' + hmac.new(POS_CORE_API_KEY.encode(), external_id.encode(), hashlib.sha256).hexdigest()
+        # Found under any older secret's ID too, then saved under the current one (no duplicate rows).
+        lookup_ids = privacy.erased_ids(external_id)
+        external_id = lookup_ids[0]
     target_outlet_id = await local_outlet_id_for_pos_row(row, target_business_id)
-    existing = await collection.find_one({"business_id": target_business_id, "pos_external_id": external_id}, {"_id": 0})
+    existing = await collection.find_one({"business_id": target_business_id, "pos_external_id": {"$in": lookup_ids}}, {"_id": 0})
     status = str(row.get("status") or "active").lower()
     doc = {
         "title": title_for(row, config["label"]),
