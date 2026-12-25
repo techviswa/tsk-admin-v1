@@ -138,13 +138,13 @@ export default function UsersPage() {
         if (changePassword && form.password) updateData.password = form.password;
         const { data } = await api.put(`/users/${editing.id}`, updateData);
         setUsers(current => current.map(user => user.id === editing.id ? { ...user, ...data } : user));
-        if (data.pos_update_status === 'pending') toast.info('Update queued. Credentials change after POS synchronization completes.');
+        if (data.pos_update_status === 'pending') toast.info('Saved. Sending the change to the POS; you will see a message when the POS confirms it.');
         else toast.success('User updated');
       } else {
         const createData = { ...form, business_ids: scopedBusinessIds };
         delete createData.status;
         const { data } = await api.post('/users', createData);
-        if (data.pos_update_status === 'pending') toast.info('User created; POS access is pending synchronization.');
+        if (data.pos_update_status === 'pending') toast.info('Person added. Setting up their POS sign-in; you will see a message when it is ready.');
         else toast.success('User created');
       }
       setSheetOpen(false);
