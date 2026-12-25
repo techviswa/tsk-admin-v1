@@ -30,6 +30,15 @@ const ROLE_COLORS = {
 const ROLE_WORDS = { business_owner: 'Owner', manager: 'Manager', staff: 'Staff', support_admin: 'Support' };
 const roleLabel = (role) => PLATFORM_ROLE_LABELS[role] || ROLE_WORDS[role] || String(role || '').replace(/_/g, ' ').replace(/^./, c => c.toUpperCase());
 const STATUS_WORDS = { active: 'Active (can sign in)', inactive: 'Inactive (cannot sign in)' };
+// The proven result of the last password change on the POS (the admin panel signs in there to check).
+export const PASSWORD_CHECK = {
+  checking: { text: 'Checking the new password on the POS…', tone: 'text-zinc-500' },
+  confirmed: { text: '✓ POS sign-in works with the new password', tone: 'text-emerald-700' },
+  rejected: { text: '✗ The POS did not accept the new password. Set it again.', tone: 'text-red-600' },
+  not_sent: { text: '✗ The new password did not reach the POS. Use Retry.', tone: 'text-red-600' },
+  unknown: { text: 'Could not check the POS sign-in right now.', tone: 'text-amber-700' },
+};
+const checkedAt = iso => (iso ? new Date(iso).toLocaleString('en-IN', { day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' }) : '');
 const STATUS_COLORS = {
   active: 'bg-emerald-100 text-emerald-700 border-emerald-200',
   inactive: 'bg-zinc-100 text-zinc-600 border-zinc-200',
@@ -57,6 +66,7 @@ export default function UsersPage() {
   const [saving, setSaving] = useState(false);
   const submissionInFlight = useRef(false);
   const previousUpdateStatuses = useRef(new Map());
+  const previousChecks = useRef(new Map());
   const activeBusinessId = useRef(selectedBusiness?.id);
   activeBusinessId.current = selectedBusiness?.id;
   const editingUser = users.find(user => user.id === editing?.id) || editing;
@@ -76,6 +86,11 @@ export default function UsersPage() {
           toast.success(`${user.name || 'User'}: changes saved in the POS too`);
         }
         previousUpdateStatuses.current.set(user.id, user.pos_update_status);
+        const previousCheck = previousChecks.current.get(user.id);
+        const check = user.pos_password_check?.status;
+        if (previousCheck === 'checking' && check === 'confirmed') toast.success(`${user.name || 'User'}: the new password works on the POS`);
+        if (previousCheck === 'checking' && ['rejected', 'not_sent'].includes(check)) toast.error(`${user.name || 'User'}: ${PASSWORD_CHECK[check].text}`);
+        previousChecks.current.set(user.id, check);
       });
       setUsers(rows);
     } catch (err) {
@@ -92,10 +107,10 @@ export default function UsersPage() {
     setLoading(Boolean(selectedBusiness));
     fetchUsers();
   }, [fetchUsers, selectedBusiness]);
-  const hasPendingUpdates = users.some(u => ['pending', 'running', 'retrying'].includes(u.pos_update_status));
+  const hasPendingUpdates = users.some(u => ['pending', 'running', 'retrying'].includes(u.pos_update_status) || u.pos_password_check?.status === 'checking');
   useEffect(() => {
     if (!selectedBusiness || !hasPendingUpdates) return undefined;
-    const timer = setInterval(fetchUsers, 10000);
+    const timer = setInterval(fetchUsers, 4000);
     return () => clearInterval(timer);
   }, [fetchUsers, hasPendingUpdates, selectedBusiness]);
 
@@ -138,7 +153,7 @@ export default function UsersPage() {
         if (changePassword && form.password) updateData.password = form.password;
         const { data } = await api.put(`/users/${editing.id}`, updateData);
         setUsers(current => current.map(user => user.id === editing.id ? { ...user, ...data } : user));
-        if (data.pos_update_status === 'pending') toast.info('Saved. Sending the change to the POS; you will see a message when the POS confirms it.');
+        if (data.pos_update_status === 'pending') toast.info(changePassword && form.password ? 'Saved. Sending the new password to the POS and checking it works there…' : 'Saved. Sending the change to the POS; you will see a message when the POS confirms it.');
         else toast.success('User updated');
       } else {
         const createData = { ...form, business_ids: scopedBusinessIds };
@@ -263,6 +278,11 @@ export default function UsersPage() {
                   <Badge className={`text-xs ${STATUS_COLORS[statusInBusiness(u)] || STATUS_COLORS.inactive}`}>
                     {statusInBusiness(u) === 'active' ? 'Active' : statusInBusiness(u) === 'inactive' ? 'Inactive' : statusInBusiness(u)}
                   </Badge>
+                  {u.pos_password_check?.status && PASSWORD_CHECK[u.pos_password_check.status] && (
+                    <p className={`mt-1 max-w-xs text-xs ${PASSWORD_CHECK[u.pos_password_check.status].tone}`} data-testid={`password-check-${u.id}`}>
+                      {PASSWORD_CHECK[u.pos_password_check.status].text}{u.pos_password_check.status !== 'checking' && u.pos_password_check.at ? ` (${checkedAt(u.pos_password_check.at)})` : ''}
+                    </p>
+                  )}
                   {u.pos_update_status && u.pos_update_status !== 'synced' && (
                     <div className="mt-1 max-w-sm text-xs text-amber-700" title={u.pos_update_error || (u.pos_update_retry_at ? `Next attempt: ${new Date(u.pos_update_retry_at).toLocaleString('en-IN', { dateStyle: 'medium', timeStyle: 'short' })}` : undefined)}>
                       {profileUpdateMessage(u)}

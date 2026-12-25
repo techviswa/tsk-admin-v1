@@ -56,3 +56,16 @@ test('a selected business shows its team without platform accounts', async () =>
   expect(element.textContent).not.toContain('Platform account');
   expect(element.textContent).toContain('Add User');
 });
+
+test('each person shows the proven result of their last password change on the POS', async () => {
+  api.get.mockResolvedValue({ data: [
+    { id: 'ok', name: 'Asha', email: 'a@x.in', role: 'staff', status: 'active', pos_password_check: { status: 'confirmed', at: '2026-12-25T08:00:00Z' } },
+    { id: 'bad', name: 'Ravi', email: 'r@x.in', role: 'staff', status: 'active', pos_password_check: { status: 'rejected', at: '2026-12-25T08:00:00Z' } },
+    { id: 'wait', name: 'Meena', email: 'm@x.in', role: 'staff', status: 'active', pos_password_check: { status: 'checking' } },
+  ] });
+  context = { ...context, selectedBusiness: business };
+  await act(async () => root.render(<UsersPage />));
+  expect(element.querySelector('[data-testid="password-check-ok"]').textContent).toContain('POS sign-in works');
+  expect(element.querySelector('[data-testid="password-check-bad"]').textContent).toContain('did not accept');
+  expect(element.querySelector('[data-testid="password-check-wait"]').textContent).toContain('Checking');
+});
