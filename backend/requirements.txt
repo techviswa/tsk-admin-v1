@@ -1,10 +1,11 @@
-# Runtime dependencies only, pinned to the versions verified on Render (deploy of 2026-11-26).
+# Runtime dependencies only, pinned to the versions tested together (web framework and database driver upgraded 2026-12-25 for security fixes).
 # Unpinned ranges let a new upstream release change production without any code change.
 # Development and test tools live in requirements-test.txt.
-fastapi==0.110.1
-uvicorn==0.25.0
-pymongo==4.5.0
-motor==3.3.1
+fastapi==0.168.4
+starlette==1.11.2
+uvicorn==0.58.0
+pymongo==4.20.3
+motor==3.7.1
 pydantic==2.14.4
 email-validator==2.4.0
 pyjwt==2.15.1
