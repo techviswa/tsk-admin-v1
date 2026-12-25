@@ -38,8 +38,11 @@ async def lockout_seconds_remaining(collection, email: str, ip: str, now=None) -
     return max(0, worst)
 
 
-async def record_failed_attempt(collection, email: str, ip: str, now=None) -> None:
+async def record_failed_attempt(collection, email: str, ip: str, now=None) -> bool:
+    """Returns True when this attempt is the one that locks the whole account (from every address), so the
+    caller can tell the account's owner once."""
     now = now or datetime.now(timezone.utc)
+    account_locked_now = False
     for key in attempt_keys(email, ip):
         doc = await collection.find_one({"_id": key}) or {}
         window_start = _aware(doc.get("window_start"))
@@ -50,7 +53,9 @@ async def record_failed_attempt(collection, email: str, ip: str, now=None) -> No
         update = {"count": count, "window_start": window_start, "updated_at": now}
         if count >= _limit_for(key):
             update["locked_until"] = now + LOCKOUT_WINDOW
+            account_locked_now = account_locked_now or (key.startswith("acct:") and count == _limit_for(key))
         await collection.update_one({"_id": key}, {"$set": update}, upsert=True)
+    return account_locked_now
 
 
 async def clear_failed_attempts(collection, email: str, ip: str) -> None:

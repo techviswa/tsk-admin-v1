@@ -240,3 +240,23 @@ class PaymentReportTests(unittest.IsolatedAsyncioTestCase):
         groups = await pos_projection.payment_groups(collection, {})
         self.assertEqual([row["method"] for row in groups["by_method"]], ["unspecified", "upi"])
         self.assertEqual(groups["by_refund"], [{"refund_status": "none", "count": 2}])
+
+
+class AccountLockNoticeTests(unittest.IsolatedAsyncioTestCase):
+    async def test_the_owner_is_told_once_when_the_whole_account_is_locked(self):
+        import auth_guard
+        store = {}
+
+        class Attempts:
+            async def find_one(self, query):
+                return store.get(query["_id"])
+
+            async def update_one(self, query, update, upsert=False):
+                store[query["_id"]] = {**store.get(query["_id"], {}), **update["$set"]}
+
+        now = datetime.now(timezone.utc)
+        results = [await auth_guard.record_failed_attempt(Attempts(), "boss@taskoora.test", f"10.0.{index}.1", now)
+                   for index in range(auth_guard.MAX_ACCOUNT_FAILED_ATTEMPTS + 3)]
+        self.assertEqual(results.count(True), 1)
+        self.assertTrue(results[auth_guard.MAX_ACCOUNT_FAILED_ATTEMPTS - 1])
+        self.assertIn("account_locked", auth.SECURITY_NOTICES)

@@ -42,9 +42,14 @@ async def login(req: LoginRequest, request: Request, response: Response):
     password_ok = await off_loop(verify_password, req.password, user["password_hash"] if user else DUMMY_PASSWORD_HASH)
     if not user or not password_ok:
         try:
-            await record_failed_attempt(db.login_attempts, email, client_ip)
+            locked_now = await record_failed_attempt(db.login_attempts, email, client_ip)
             if user:
                 await create_audit_log(None, user["id"], email, "login_failed", "auth", None, {"ip": client_ip})
+                if locked_now:
+                    # Someone is guessing this account's password from many places. Sign-in is paused for
+                    # everyone for 15 minutes; the owner is told, and a reset link lets them back in at once.
+                    await create_audit_log(None, user["id"], email, "account_locked", "auth", None, {"ip": client_ip})
+                    send_security_notice(email, user.get("name"), "account_locked")
         except PyMongoError as exc:
             logger.warning("Could not record failed login: %s", exc)
         raise HTTPException(status_code=401, detail="Invalid email or password")
@@ -178,6 +183,7 @@ SECURITY_NOTICES = {
     "mfa_reset": ("Two-step login was reset", "A Taskoora administrator reset two-step login on your account, for example after a lost phone. You were signed out everywhere; set it up again on the Account security page."),
     "recovery_codes_renewed": ("New recovery codes were made", "New recovery codes were made for your Taskoora account. The old ones no longer work."),
     "password_changed": ("Your password was changed", "The password for your Taskoora account was changed, and other devices were signed out."),
+    "account_locked": ("Sign-in to your account is paused for 15 minutes", "There were many wrong password attempts on your Taskoora account, so sign-in is paused for 15 minutes. Your password has not been guessed. If you need to get in sooner, use \"Forgot password?\" on the sign-in page: the emailed link works straight away."),
     "password_reset": ("Your password was reset", "The password for your Taskoora account was reset with an email link, and every device was signed out."),
 }
 
