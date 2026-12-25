@@ -49,6 +49,7 @@ from pos_retry import retry_after_seconds, rate_limit_delay
 import subscription_lifecycle
 import subscription_dates
 import backups
+import pos_password_check
 import uptime_watch
 import billing_emails
 import email_service
@@ -1591,6 +1592,19 @@ async def list_users(request: Request, business_id: Optional[str] = Query(None))
                 row['pos_update_error'] = 'An account update needs attention from an administrator with access to every assignment.' if row['pos_update_error'] else ''
     return users
 
+async def start_pos_password_check(user_id: str, password: str) -> None:
+    """After the queued change reaches the POS, sign in there with the typed password to prove it works.
+    The check can never block or undo the save itself: any problem here is logged and skipped."""
+    try:
+        job = await db.pos_profile_jobs.find_one({"_id": user_id}, {"_id": 0, "event.operation_id": 1}) or {}
+        operation_id = (job.get("event") or {}).get("operation_id")
+        if not (operation_id and password and POS_CORE_API_BASE_URL):
+            return
+        email_service.keep_until_done(pos_password_check.check_after_sync(db, POS_CORE_API_BASE_URL, user_id, operation_id, password, logger))
+    except Exception as exc:
+        logger.warning("Could not start the POS password check for %s: %s", user_id, exc.__class__.__name__)
+
+
 @user_router.post("")
 async def create_user(data: UserCreate, request: Request, response: Response):
     user = await get_current_user(request)
@@ -1627,6 +1641,7 @@ async def create_user(data: UserCreate, request: Request, response: Response):
     if POS_CORE_API_BASE_URL and business_ids:
         try:
             await pos_profile_updates.enqueue(doc, {}, data.password, user, operation="create")
+            await start_pos_password_check(user_id, data.password)
             queued = True
             response.status_code = 202
         except Exception:
@@ -1711,6 +1726,8 @@ async def update_user(user_id: str, data: UserUpdate, request: Request, response
     updated_user = {**existing, **update_data}
     if POS_CORE_API_BASE_URL and (updated_user.get("business_ids") or original_sync_business_ids):
         await pos_profile_updates.enqueue(existing, update_data, data.password, user, original_sync_business_ids=original_sync_business_ids)
+        if "password_hash" in update_data:
+            await start_pos_password_check(user_id, data.password)
         response.status_code = 202
         return {**{k: v for k, v in existing.items() if k not in {"_id", "password_hash"}}, "pos_update_status": "pending"}
     pos_push = []
