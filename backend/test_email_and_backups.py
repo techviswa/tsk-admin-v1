@@ -104,7 +104,9 @@ class PasswordResetTests(unittest.IsolatedAsyncioTestCase):
             self.sent.append((to, subject, text))
             return True
         self.patches = [patch_shared("db", self.db), patch.dict(os.environ, SMTP_ENV),
-                        patch.object(email_service, "send", side_effect=fake_send), patch_shared("create_audit_log", AsyncMock())]
+                        patch.object(email_service, "send", side_effect=fake_send), patch_shared("create_audit_log", AsyncMock()),
+                        # Reset links go out in the background so the reply takes the same time for every email.
+                        patch.object(email_service, "send_later", side_effect=lambda to, subject, text, html=None: self.sent.append((to, subject, text)))]
         for p in self.patches:
             p.start()
 

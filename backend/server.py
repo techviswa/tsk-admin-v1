@@ -118,7 +118,10 @@ from core.entitlements import (
 )
 from routes.feature_flags import ff_router
 from core.security import (
+    client_ip_for,
     get_current_user,
+    network_key_for,
+    off_loop,
     hash_password,
     require_business_admin_scope,
     require_business_management,
@@ -141,10 +144,15 @@ pos_next_request_at = 0.0
 
 # ===== APP =====
 from error_reporting import init_error_reporting
+from request_limits import SlidingWindowLimiter
 
 # Sentry (only when SENTRY_DSN is set), before the app is created so its errors are reported too.
 init_error_reporting()
-app = FastAPI(title="AdminCore API", version="1.0.0")
+# The interactive API pages list every route; in production they are only useful to an attacker.
+_API_DOCS_ON = not PRODUCTION_CONFIG_STATUS.get("production") or os.environ.get("API_DOCS_ENABLED", "").lower() == "true"
+app = FastAPI(title="AdminCore API", version="1.0.0",
+              docs_url="/docs" if _API_DOCS_ON else None, redoc_url="/redoc" if _API_DOCS_ON else None,
+              openapi_url="/openapi.json" if _API_DOCS_ON else None)
 api_router = APIRouter(prefix="/api")
 
 @api_router.get("/health")
@@ -900,8 +908,10 @@ async def provision_business_to_pos_endpoint(business_id: str, data: BusinessPro
     if not POS_CORE_API_BASE_URL:
         raise HTTPException(status_code=503, detail="This AdminCore is not connected to a POS yet")
     user = await get_current_user(request)
-    if user["role"] not in ["platform_admin", "business_owner"]:
-        raise HTTPException(status_code=403, detail="Insufficient permissions")
+    # Setting up a restaurant on the POS creates or links an owner login for any email address, so like adding
+    # a restaurant it is for Taskoora staff only. A restaurant's own owner must not be able to do it.
+    if not has_platform_permission(user, "businesses.write"):
+        raise HTTPException(status_code=403, detail="Only the Taskoora team can set up a restaurant on the POS")
     await validate_business_access(user, business_id)
     owner_email = (data.owner_email or "").strip().lower()
     owner_password = data.owner_password or ""
@@ -5529,13 +5539,25 @@ async def run_startup_maintenance():
         logger.info("Database indexes created")
 
 BACKGROUND_TASKS: set = set()
+BACKGROUND_STOPPING: list = []  # non-empty once shutdown has begun
 
 
 def start_background(coro) -> asyncio.Task:
     """Start a long-running worker and keep a reference, so it is not garbage-collected and can be stopped cleanly."""
     task = asyncio.create_task(coro)
+    name = getattr(coro, "__qualname__", "background worker")
     BACKGROUND_TASKS.add(task)
-    task.add_done_callback(BACKGROUND_TASKS.discard)
+
+    def finished(done: asyncio.Task):
+        BACKGROUND_TASKS.discard(done)
+        if BACKGROUND_STOPPING:
+            return
+        # These workers are meant to run for as long as the server does. One that stops means sync, backups
+        # or alerts have silently stopped, so it is reported (and reaches Sentry) instead of going unnoticed.
+        reason = "was cancelled" if done.cancelled() else f"stopped: {done.exception()!r}" if done.exception() else "returned"
+        logger.error("Background worker %s %s; restart the server to bring it back", name, reason)
+
+    task.add_done_callback(finished)
     return task
 
 
@@ -5611,12 +5633,24 @@ def csrf_rejected(request: Request) -> bool:
         return False
     return request.headers.get("x-requested-with", "").lower() != "xmlhttprequest"
 
+# Unauthenticated routes where every request costs a password hash, an email or a database write.
+AUTH_LIMITED_PATHS = {"/api/auth/login", "/api/auth/register", "/api/auth/forgot-password", "/api/auth/reset-password", "/api/auth/mfa/verify"}
+# Per visitor (as the website reports them), and a much higher ceiling per network address that cannot be
+# forged, which catches requests sent straight to the server address with a made-up visitor address.
+AUTH_SOURCE_LIMITER = SlidingWindowLimiter(int(os.environ.get("AUTH_REQUESTS_PER_MINUTE_PER_SOURCE", "30")))
+AUTH_NETWORK_LIMITER = SlidingWindowLimiter(int(os.environ.get("AUTH_REQUESTS_PER_MINUTE_PER_NETWORK", "240")))
+
 @app.middleware("http")
 async def request_hygiene(request: Request, call_next):
     request_id = request.headers.get("x-request-id") or uuid.uuid4().hex
     request_id = re.sub(r"[^A-Za-z0-9._-]", "", request_id)[:64] or uuid.uuid4().hex
     if csrf_rejected(request):
         return Response(status_code=403, content='{"detail":"Missing CSRF header"}', media_type="application/json", headers={"X-Request-ID": request_id})
+    if request.method == "POST" and request.url.path in AUTH_LIMITED_PATHS:
+        wait = AUTH_SOURCE_LIMITER.retry_after(client_ip_for(request)) or AUTH_NETWORK_LIMITER.retry_after(network_key_for(request))
+        if wait:
+            return Response(status_code=429, content='{"detail":"Too many attempts. Wait a minute and try again."}',
+                            media_type="application/json", headers={"X-Request-ID": request_id, "Retry-After": str(wait)})
     declared = request.headers.get("content-length")
     if declared and declared.isdigit() and int(declared) > MAX_REQUEST_BYTES:
         return Response(status_code=413, content='{"detail":"Request body too large"}', media_type="application/json", headers={"X-Request-ID": request_id})
@@ -5730,6 +5764,7 @@ app.add_middleware(
 async def shutdown_db_client():
     # Stop the background workers before closing the database; otherwise each update logs
     # "Cannot use MongoClient after close" errors from workers still running on the old copy.
+    BACKGROUND_STOPPING.append(True)
     for task in BACKGROUND_TASKS:
         task.cancel()
     if BACKGROUND_TASKS:

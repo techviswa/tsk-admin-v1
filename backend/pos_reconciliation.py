@@ -37,24 +37,45 @@ async def import_lease(collection, business_id, resource, seconds=120):
     if not row or row.get("owner") != owner:
         raise HTTPException(409, "POS import lease unavailable")
     parent = asyncio.current_task()
+    lost = []
     async def renew():
         while True:
             await asyncio.sleep(seconds / 3)
             try:
                 result = await collection.update_one({"_id": key, "owner": owner}, {"$set": {"until": stamp(seconds)}})
                 if result.matched_count != 1:
-                    parent.cancel("POS import lease lost")
-                    return
+                    lost.append("POS import lease lost")
             except Exception:
-                parent.cancel("POS import lease could not be renewed")
+                lost.append("POS import lease could not be renewed")
+            if lost:
+                # Stop the import at its next step. The cancellation is turned into an ordinary, retryable
+                # error below: left as a cancellation it would end the background worker running the import
+                # for good, and no sync would happen again until the server restarted.
+                parent.cancel(lost[0])
                 return
     heartbeat = asyncio.create_task(renew())
+    stopped_for_lease = False
     try:
         yield
+    except asyncio.CancelledError:
+        if not lost:
+            raise
+        stopped_for_lease = True
     finally:
         heartbeat.cancel()
+        if lost and parent.cancelling():
+            # Ours, whether it already interrupted the import or was still waiting to.
+            parent.uncancel()
+            if parent.cancelling():
+                raise asyncio.CancelledError()  # the server is also shutting down; let that through
         await asyncio.gather(heartbeat, return_exceptions=True)
-        await collection.update_one({"_id": key, "owner": owner}, {"$set": {"until": stamp()}})
+        try:
+            await collection.update_one({"_id": key, "owner": owner}, {"$set": {"until": stamp()}})
+        except Exception:
+            if not lost:
+                raise  # otherwise the lease simply runs out by itself
+    if stopped_for_lease:
+        raise HTTPException(409, {"code": "POS_IMPORT_BUSY", "message": "This refresh was interrupted and will be retried shortly."})
 
 
 class PosReconciler:

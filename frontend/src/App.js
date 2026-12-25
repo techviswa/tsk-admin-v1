@@ -4,6 +4,7 @@ import { BrowserRouter, Routes, Route, Navigate, useParams, useLocation } from "
 import { AuthProvider, useAuth } from "@/contexts/AuthContext";
 import { isPlatformStaff } from "@/lib/permissions";
 import { Toaster } from "@/components/ui/sonner";
+import PageErrorBoundary from "@/components/PageErrorBoundary";
 import { Lock } from "lucide-react";
 import LoginPage from "@/pages/LoginPage";
 import { ForgotPasswordPage, ResetPasswordPage } from "@/pages/PasswordResetPages";
@@ -103,10 +104,17 @@ function POSAdminGate() {
   );
 }
 
+// Outside the console layout (sign-in, password pages) a crash still shows a message instead of a blank page.
+function AppErrorBoundary({ children }) {
+  const location = useLocation();
+  return <PageErrorBoundary resetKey={location.pathname}>{children}</PageErrorBoundary>;
+}
+
 function App() {
   return (
     <AuthProvider>
       <BrowserRouter>
+        <AppErrorBoundary>
         <Suspense fallback={<PageLoading />}>
         <Routes>
           <Route path="/login" element={<LoginPage />} />

@@ -1,5 +1,6 @@
 import { useState, createContext, useContext, useEffect, useCallback, useRef, Suspense } from 'react';
 import { Outlet, Link, useLocation, useNavigate } from 'react-router-dom';
+import PageErrorBoundary from '@/components/PageErrorBoundary';
 import { useAuth } from '@/contexts/AuthContext';
 import { isPlatformStaff, hasPlatformPermission, PLATFORM_ROLE_LABELS } from '@/lib/permissions';
 import api from '@/lib/api';
@@ -381,7 +382,7 @@ export default function DashboardLayout() {
           <div className="max-w-7xl mx-auto p-4 md:p-8 space-y-8">
             <DevelopmentEnvironment />
             {selectedBusiness?.pos_connection_state === 'setup_required' && <div role="alert" className="rounded border border-amber-200 bg-amber-50 p-3 text-sm text-amber-900">This business's link to the POS needs attention. Everything already copied is safe, but automatic updates are paused. <Link to="/pos-checkup" className="underline font-medium">Run the POS check-up</Link></div>}
-            <Suspense fallback={<div className="min-h-[50vh] flex items-center justify-center" role="status" aria-label="Loading page"><div className="w-8 h-8 border-2 border-blue-600 border-t-transparent rounded-full animate-spin" /></div>}><Outlet key={selectedBusiness?.id || 'platform'} /></Suspense>
+            <Suspense fallback={<div className="min-h-[50vh] flex items-center justify-center" role="status" aria-label="Loading page"><div className="w-8 h-8 border-2 border-blue-600 border-t-transparent rounded-full animate-spin" /></div>}><PageErrorBoundary resetKey={`${location.pathname}|${selectedBusiness?.id || 'platform'}`}><Outlet key={selectedBusiness?.id || 'platform'} /></PageErrorBoundary></Suspense>
           </div>
         </main>
       </div>
