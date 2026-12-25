@@ -148,10 +148,10 @@ export default function ClientsPage() {
         <Table>
           <TableHeader>
             <TableRow className="bg-zinc-50 hover:bg-zinc-50">
-              <TableHead className="text-[11px] font-semibold uppercase tracking-widest text-zinc-500">Owner / Organisation</TableHead>
-              <TableHead className="text-[11px] font-semibold uppercase tracking-widest text-zinc-500">Contact</TableHead>
-              <TableHead className="text-[11px] font-semibold uppercase tracking-widest text-zinc-500">Assigned Businesses</TableHead>
-              <TableHead className="text-[11px] font-semibold uppercase tracking-widest text-zinc-500">Status</TableHead>
+              <TableHead className="text-xs font-semibold uppercase tracking-widest text-zinc-500">Owner / Organisation</TableHead>
+              <TableHead className="text-xs font-semibold uppercase tracking-widest text-zinc-500">Contact</TableHead>
+              <TableHead className="text-xs font-semibold uppercase tracking-widest text-zinc-500">Assigned Businesses</TableHead>
+              <TableHead className="text-xs font-semibold uppercase tracking-widest text-zinc-500">Status</TableHead>
               <TableHead className="w-10" />
             </TableRow>
           </TableHeader>
@@ -175,16 +175,16 @@ export default function ClientsPage() {
                     {(client.assigned_businesses || []).length === 0 ? (
                       <span className="text-sm text-zinc-400">None</span>
                     ) : client.assigned_businesses.map(biz => (
-                      <Badge key={biz.id} variant="outline" className="text-[11px]">{biz.name}</Badge>
+                      <Badge key={biz.id} variant="outline" className="text-xs">{biz.name}</Badge>
                     ))}
                   </div>
                 </TableCell>
                 <TableCell className="py-3">
-                  <Badge className={`text-[11px] capitalize ${STATUS_COLORS[client.status] || STATUS_COLORS.inactive}`}>{client.status}</Badge>
+                  <Badge className={`text-xs capitalize ${STATUS_COLORS[client.status] || STATUS_COLORS.inactive}`}>{client.status}</Badge>
                 </TableCell>
                 <TableCell className="py-3">
                   <DropdownMenu>
-                    <DropdownMenuTrigger asChild><Button variant="ghost" size="icon" className="h-7 w-7"><MoreHorizontal className="h-4 w-4" /></Button></DropdownMenuTrigger>
+                    <DropdownMenuTrigger asChild><Button variant="ghost" size="icon" className="h-9 w-9"><MoreHorizontal className="h-4 w-4" /></Button></DropdownMenuTrigger>
                     <DropdownMenuContent align="end" className="w-36">
                       <DropdownMenuItem onClick={() => openEdit(client)}><Pencil className="h-3.5 w-3.5 mr-2" />Edit</DropdownMenuItem>
                       <DropdownMenuItem onClick={() => deleteClient(client)} className="text-red-600 focus:text-red-600"><Trash2 className="h-3.5 w-3.5 mr-2" />Delete</DropdownMenuItem>

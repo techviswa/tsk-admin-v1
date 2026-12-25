@@ -15,7 +15,7 @@ export default function Stepper({ steps, current, onSelect }) {
               disabled={!clickable}
               onClick={() => clickable && onSelect(index)}
               aria-current={active ? 'step' : undefined}
-              className={`flex items-center gap-2 rounded-full px-3 py-1 transition-colors ${
+              className={`flex min-h-[36px] items-center gap-2 rounded-full px-3 py-1.5 transition-colors ${
                 active ? 'bg-blue-600 text-white' : done ? 'bg-emerald-50 text-emerald-700 hover:bg-emerald-100' : 'bg-zinc-100 text-zinc-500'
               } ${clickable ? 'cursor-pointer' : 'cursor-default'}`}
             >

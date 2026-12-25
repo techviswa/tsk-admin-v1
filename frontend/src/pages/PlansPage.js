@@ -155,7 +155,7 @@ export default function PlansPage() {
             <Card key={plan.id} className={`shadow-sm hover:shadow-md transition-all relative ${TIER_COLORS[plan.slug] || 'border-zinc-200'}`} data-testid={`plan-card-${plan.slug}`}>
               {plan.slug === 'pro' && (
                 <div className="absolute -top-2.5 left-1/2 -translate-x-1/2">
-                  <Badge className="bg-violet-600 text-white text-[10px] shadow-sm">Popular</Badge>
+                  <Badge className="bg-violet-600 text-white text-xs shadow-sm">Popular</Badge>
                 </div>
               )}
               <CardContent className="p-5">
@@ -165,7 +165,7 @@ export default function PlansPage() {
                     <p className="text-xs text-zinc-500 mt-0.5">{plan.description}</p>
                   </div>
                   <DropdownMenu>
-                    <DropdownMenuTrigger asChild><Button variant="ghost" size="icon" className="h-7 w-7"><MoreHorizontal className="h-4 w-4" /></Button></DropdownMenuTrigger>
+                    <DropdownMenuTrigger asChild><Button variant="ghost" size="icon" className="h-9 w-9"><MoreHorizontal className="h-4 w-4" /></Button></DropdownMenuTrigger>
                     <DropdownMenuContent align="end" className="w-36">
                       <DropdownMenuItem onClick={() => openEdit(plan)}><Pencil className="h-3.5 w-3.5 mr-2" />Edit</DropdownMenuItem>
                       <DropdownMenuItem onClick={() => handleDelete(plan)} className="text-red-600 focus:text-red-600"><Trash2 className="h-3.5 w-3.5 mr-2" />Delete</DropdownMenuItem>
@@ -177,13 +177,13 @@ export default function PlansPage() {
                   {Number(plan.pricing?.monthly) > 0 ? (
                     <>
                       <span className="text-2xl font-bold text-zinc-900 font-heading">{formatRupees(plan.pricing.monthly)}</span>
-                      <span className="text-xs text-zinc-400">/mo</span>
+                      <span className="text-xs text-zinc-500"> a month</span>
                       {plan.pricing?.yearly > 0 && (
-                        <span className="text-xs text-zinc-400 ml-2">({formatRupees(plan.pricing.yearly)}/yr)</span>
+                        <span className="text-xs text-zinc-400 ml-2">({formatRupees(plan.pricing.yearly)} a year)</span>
                       )}
                     </>
                   ) : plan.slug === 'free' ? (
-                    <span className="text-2xl font-bold text-zinc-900 font-heading">Free</span>
+                    <span className="text-2xl font-bold text-zinc-900 font-heading">₹0</span>
                   ) : (
                     <span className="text-sm font-medium text-amber-700" title="Set a price to sell this plan online through Razorpay">No price set: assign by hand</span>
                   )}
@@ -193,7 +193,7 @@ export default function PlansPage() {
                 </div>
 
                 {plan.trial_days > 0 && (
-                  <Badge variant="outline" className="text-[10px] mb-3">{plan.trial_days}-day trial</Badge>
+                  <Badge variant="outline" className="text-xs mb-3">{plan.trial_days}-day trial</Badge>
                 )}
 
                 <Separator className="my-3" />
@@ -210,7 +210,7 @@ export default function PlansPage() {
                 <Separator className="my-3" />
 
                 <div className="space-y-1.5">
-                  <p className="text-[10px] font-semibold uppercase tracking-widest text-zinc-400 mb-1">Features</p>
+                  <p className="text-xs font-semibold uppercase tracking-widest text-zinc-400 mb-1">Features</p>
                   {Object.entries(FEATURE_LABELS).map(([key, label]) => (
                     <div key={key} className="flex items-center gap-2 text-xs">
                       {plan.features?.[key]
@@ -223,7 +223,7 @@ export default function PlansPage() {
                 </div>
 
                 <div className="mt-3 pt-3 border-t border-zinc-100">
-                  <p className="text-[10px] text-zinc-400">{plan.included_modules?.length || 0} modules included</p>
+                  <p className="text-xs text-zinc-400">{plan.included_modules?.length || 0} modules included</p>
                 </div>
               </CardContent>
             </Card>
@@ -238,7 +238,7 @@ export default function PlansPage() {
             <form onSubmit={handleSubmit} className="space-y-6 mt-4 pb-8">
               {/* Basic Info */}
               <div className="space-y-4">
-                <p className="text-[11px] font-semibold uppercase tracking-widest text-zinc-400">Basic Info</p>
+                <p className="text-xs font-semibold uppercase tracking-widest text-zinc-400">Basic Info</p>
                 <div className="grid grid-cols-2 gap-3">
                   <div className="space-y-1.5"><Label className="text-xs">Name</Label><Input value={form.name} onChange={e => { setForm({...form, name: e.target.value, slug: editing ? form.slug : e.target.value.toLowerCase().replace(/\s+/g, '-')}); }} required data-testid="plan-name-input" /></div>
                   <div className="space-y-1.5"><Label className="text-xs">Short code</Label><Input value={form.slug} onChange={e => setForm({...form, slug: e.target.value})} required disabled={!!editing} data-testid="plan-slug-input" /></div>
@@ -254,7 +254,7 @@ export default function PlansPage() {
 
               {/* Pricing */}
               <div className="space-y-4">
-                <p className="text-[11px] font-semibold uppercase tracking-widest text-zinc-400">Pricing</p>
+                <p className="text-xs font-semibold uppercase tracking-widest text-zinc-400">Pricing</p>
                 <div className="grid grid-cols-3 gap-3">
                   <div className="space-y-1.5"><Label className="text-xs">Monthly (₹)</Label><Input type="number" min={0} step={0.01} value={form.pricing.monthly} onChange={e => setPrice('monthly', e.target.value)} data-testid="plan-price-monthly" /></div>
                   <div className="space-y-1.5"><Label className="text-xs">Yearly (₹)</Label><Input type="number" min={0} step={0.01} value={form.pricing.yearly} onChange={e => setPrice('yearly', e.target.value)} data-testid="plan-price-yearly" /></div>
@@ -266,7 +266,7 @@ export default function PlansPage() {
 
               {/* Limits */}
               <div className="space-y-4">
-                <p className="text-[11px] font-semibold uppercase tracking-widest text-zinc-400">Limits</p>
+                <p className="text-xs font-semibold uppercase tracking-widest text-zinc-400">Limits</p>
                 <div className="grid grid-cols-2 gap-3">
                   <div className="space-y-1.5"><Label className="text-xs">Max Outlets</Label><Input type="number" min={0} value={form.limits.max_outlets} onChange={e => setLimit('max_outlets', e.target.value)} data-testid="plan-limit-outlets" /></div>
                   <div className="space-y-1.5"><Label className="text-xs">Max Users</Label><Input type="number" min={0} value={form.limits.max_users} onChange={e => setLimit('max_users', e.target.value)} data-testid="plan-limit-users" /></div>
@@ -281,7 +281,7 @@ export default function PlansPage() {
 
               {/* Included Modules */}
               <div className="space-y-3">
-                <p className="text-[11px] font-semibold uppercase tracking-widest text-zinc-400">Included Modules ({form.included_modules.length})</p>
+                <p className="text-xs font-semibold uppercase tracking-widest text-zinc-400">Included Modules ({form.included_modules.length})</p>
                 <div className="grid grid-cols-2 gap-2">
                   {modules.map(mod => (
                     <label key={mod.slug} className="flex items-center gap-2 p-2 rounded-md hover:bg-zinc-50 cursor-pointer text-sm">
@@ -300,7 +300,7 @@ export default function PlansPage() {
 
               {/* Features */}
               <div className="space-y-3">
-                <p className="text-[11px] font-semibold uppercase tracking-widest text-zinc-400">Features</p>
+                <p className="text-xs font-semibold uppercase tracking-widest text-zinc-400">Features</p>
                 <div className="space-y-2">
                   {Object.entries(FEATURE_LABELS).map(([key, label]) => (
                     <div key={key} className="flex items-center justify-between py-1.5">

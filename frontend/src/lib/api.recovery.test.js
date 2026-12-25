@@ -77,3 +77,11 @@ test('no session token is ever kept in browser storage', () => {
   expect(localStorage.getItem('admincore_access_token')).toBeNull();
   expect(localStorage.getItem('admincore_refresh_token')).toBeNull();
 });
+
+test('common plan and module errors are plain sentences, not codes', () => {
+  const msg = detail => formatApiError({ response: { data: { detail } } });
+  expect(msg({ code: 'MODULE_DISABLED', module: 'inventory', detail: 'Inventory Management module is disabled for this business' }))
+    .toBe('Inventory Management is switched off for this restaurant. Switch it on under Devices & system → Modules.');
+  expect(msg({ code: 'PLAN_LIMIT_REACHED', limit: 'users.max', allowed: 8 })).toContain('limit of 8 team members');
+  expect(msg({ code: 'FEATURE_NOT_INCLUDED', currentPlan: 'starter' })).not.toContain('FEATURE_NOT_INCLUDED');
+});

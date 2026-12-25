@@ -4,7 +4,7 @@ import POSAdminPage from './POSAdminPage';
 import api from '@/lib/api';
 import { useBusiness } from '@/components/layout/DashboardLayout';
 
-jest.mock('react-router-dom', () => ({ useParams: () => ({ resource: 'inventory' }) }), { virtual: true });
+jest.mock('react-router-dom', () => ({ useParams: () => ({ resource: 'inventory' }), Link: ({ to, children }) => <a href={to}>{children}</a> }), { virtual: true });
 jest.mock('@/components/layout/DashboardLayout', () => ({ useBusiness: jest.fn() }));
 jest.mock('@/lib/api', () => ({ __esModule: true, default: { get: jest.fn() }, formatApiError: String }));
 jest.mock('sonner', () => ({ toast: { error: jest.fn() } }));

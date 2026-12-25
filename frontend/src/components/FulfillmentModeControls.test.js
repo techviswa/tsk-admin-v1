@@ -8,10 +8,10 @@ test('all-business view keeps the billing controls discoverable without implying
   const element = document.createElement('div'), root = createRoot(element);
   try {
     await act(async () => root.render(<FulfillmentModeControls business={null} />));
-    expect(element.querySelector('h2').textContent).toBe('POS billing modes');
-    expect([...element.querySelectorAll('label')].map(label => label.textContent)).toEqual(['Table', 'Token', 'Pickup', 'Delivery']);
+    expect(element.querySelector('h2').textContent).toBe('Order types');
+    expect([...element.querySelectorAll('label')].map(label => label.textContent)).toEqual(['Dine-in at a table', 'Token / counter', 'Pickup', 'Delivery']);
     expect([...element.querySelectorAll('input')].every(input => input.disabled)).toBe(true);
-    expect(element.querySelector('[role="status"]').textContent).toContain('No business selected');
+    expect(element.querySelector('[role="status"]').textContent).toContain('No restaurant chosen yet');
   } finally { await act(async () => root.unmount()); }
 });
 test('business mode changes submit the saved version and show pending confirmation', async () => {
@@ -25,6 +25,6 @@ test('business mode changes submit the saved version and show pending confirmati
     await act(async () => element.querySelector('input').click());
     await act(async () => element.querySelector('button').click());
     expect(api.put).toHaveBeenCalledWith('/businesses/business/fulfillment-modes', { modes: { ...modes, TABLE: false }, version: 2 });
-    expect(element.textContent).toContain('confirmation is pending');
+    expect(element.textContent).toContain('Waiting for the POS to confirm');
   } finally { await act(async () => root.unmount()); }
 });

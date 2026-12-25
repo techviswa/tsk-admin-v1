@@ -94,19 +94,51 @@ export const fieldLabel = key => key.replace(/_/g, ' ').replace(/([a-z])([A-Z])/
 export const entityLabel = key => String(key || '').startsWith('pos_bridge:') ? `POS: ${POS_OPERATIONS[key.slice(11)]?.title || fieldLabel(key.slice(11).replace(/-/g, ' '))}` : fieldLabel(key || 'activity');
 export const recordCurrency = record => record?.metadata?.currency || record?.currency || null;
 
+// Words that are written in capitals, and codes from the POS turned into plain words.
+const ACRONYMS = { qr: 'QR', csv: 'CSV', pdf: 'PDF', upi: 'UPI', gst: 'GST', kot: 'KOT', sms: 'SMS', pos: 'POS', id: 'ID', hsn: 'HSN', ac: 'AC' };
+export function mergeRupees(rows, keyField) {
+  const merged = new Map();
+  for (const row of rows || []) {
+    const currency = !row.currency || row.currency === 'unspecified' ? 'INR' : row.currency;
+    const key = `${keyField ? row[keyField] : ''}|${currency}`;
+    const prior = merged.get(key);
+    merged.set(key, prior
+      ? { ...prior, amount: prior.amount == null || row.amount == null ? null : prior.amount + row.amount, count: (prior.count || 0) + (row.count || 0) }
+      : { ...row, currency });
+  }
+  return [...merged.values()];
+}
+
+export function readableText(value) {
+  const text = String(value);
+  // Long internal IDs (e.g. "cmwwrm7wd0001dw3ou7b5oylz") are shortened to their last characters.
+  if (/^c[a-z0-9]{20,30}$/.test(text) || /^[a-f0-9]{24}$/.test(text)) return `#${text.slice(-6)}`;
+  if (/^[a-z]+(_[a-z0-9]+)+$/.test(text) || /^[a-z]{2,14}$/.test(text)) {
+    const words = text.split('_').map(word => ACRONYMS[word] || word);
+    const joined = words.join(' ');
+    return ACRONYMS[words[0]] ? joined : joined.replace(/^./, c => c.toUpperCase());
+  }
+  return text;
+}
+
 export function displayValue(value, format, currency) {
   if (value === null || value === undefined || value === '') return '—';
   if (format === 'date') {
     const date = new Date(value);
-    return Number.isNaN(date.getTime()) ? String(value) : date.toLocaleString();
+    return Number.isNaN(date.getTime()) ? String(value) : date.toLocaleString('en-IN', { dateStyle: 'medium', timeStyle: 'short' });
   }
   if (format === 'money') {
     if (typeof value === 'boolean' || !Number.isFinite(Number(value))) return 'Amount unavailable';
     const amount = Number(value).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
-    return `${amount} ${currency && /^[A-Z]{3}$/.test(currency) ? currency : '(currency not provided)'}`;
+    // Taskoora restaurants bill in rupees; a missing currency means INR.
+    if (!currency || currency === 'INR' || !/^[A-Z]{3}$/.test(currency)) return `₹${amount}`;
+    return `${amount} ${currency}`;
   }
   if (format === 'quantity') return Number.isFinite(Number(value)) ? Number(value).toLocaleString('en-IN', { maximumFractionDigits: 6 }) : 'Quantity unavailable';
   if (Array.isArray(value)) return value.map(item => displayValue(item)).join(', ');
-  if (typeof value === 'object') return Object.entries(value).filter(([key]) => !/token|secret|password|session_key|bank|pin/i.test(key)).map(([key, item]) => `${key}: ${displayValue(item)}`).join('; ');
-  return typeof value === 'boolean' ? (value ? 'Yes' : 'No') : String(value);
+  if (typeof value === 'object') return Object.entries(value).filter(([key]) => !/token|secret|password|session_key|bank|pin/i.test(key)).map(([key, item]) => `${displayValue(key)}: ${displayValue(item)}`).join('; ');
+  if (typeof value === 'boolean') return value ? 'Yes' : 'No';
+  // POS codes such as "pending_confirmation" read as "Pending confirmation".
+  if (typeof value === 'string') return readableText(value);
+  return String(value);
 }

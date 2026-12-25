@@ -49,6 +49,7 @@ from pos_retry import retry_after_seconds, rate_limit_delay
 import subscription_lifecycle
 import subscription_dates
 import backups
+import uptime_watch
 import billing_emails
 import email_service
 import saas_billing
@@ -224,6 +225,15 @@ async def backup_run_now(request: Request):
         raise HTTPException(status_code=502, detail={"code": "BACKUP_FAILED", "message": str(exc)})
     await create_audit_log(None, user["id"], user["email"], "backup_run", "settings", run["id"], {"key": run["key"], "bytes": run["bytes"]})
     return run
+
+
+
+@api_router.get('/operations/uptime')
+async def uptime_status(request: Request):
+    """What AdminCore sees of the POS (checked every 5 minutes)."""
+    user = await get_current_user(request)
+    require_platform_permission(user, 'audit.read')
+    return {"monitors": await uptime_watch.status(db), "alerts_to": bool(uptime_watch.alert_address())}
 
 
 @api_router.get('/operations/health')
@@ -2429,7 +2439,7 @@ async def read_live_pos_tenant(business: dict) -> dict:
     if not POS_CORE_API_BASE_URL:
         return {"available": False, "reason": "POS bridge is not configured"}
     if not business.get("pos_external_id") or not business.get("pos_tenant_id"):
-        return {"available": False, "reason": "This business is not linked to a POS tenant"}
+        return {"available": False, "reason": "This restaurant is not linked to a POS yet"}
     try:
         headers = await pos_headers_for_admin_business(business["id"])
         result = await pos_core_session_request("GET", f"admincore/tenants/{business['pos_external_id']}",
@@ -2460,7 +2470,7 @@ class PosFeatureChange(BaseModel):
 async def pos_feature_control_target(business: dict) -> tuple[dict, str]:
     """Headers and POS path for a linked business whose POS supports feature control (capability feature_control)."""
     if not POS_CORE_API_BASE_URL or not business.get("pos_external_id") or not business.get("pos_tenant_id"):
-        raise HTTPException(status_code=409, detail={"code": "POS_NOT_LINKED", "message": "This business is not linked to a POS tenant"})
+        raise HTTPException(status_code=409, detail={"code": "POS_NOT_LINKED", "message": "This restaurant is not linked to a POS yet"})
     headers = await pos_headers_for_admin_business(business["id"])
     capabilities = await pos_core_session_request("GET", "admincore/capabilities", extra_headers=headers, use_login=False)
     capabilities = capabilities.get("data", capabilities) if isinstance(capabilities, dict) else {}
@@ -3051,7 +3061,7 @@ def pos_bridge_resource(resource: str) -> dict:
 
 def ensure_pos_bridge_config():
     if not POS_CORE_API_BASE_URL:
-        raise HTTPException(status_code=503, detail="This AdminCore is not connected to a POS yet. Taskoora support sets the POS address (POS_CORE_API_BASE_URL) on the server.")
+        raise HTTPException(status_code=503, detail="The admin panel is not connected to a POS yet. Taskoora support sets the POS address on the server.")
 
 def normalize_pos_bridge_rows(payload):
     data = payload.get("data") if isinstance(payload, dict) and "data" in payload else payload
@@ -5158,14 +5168,20 @@ async def seed_data():
         if len(configured_password) < 12 or configured_password == DEFAULT_ADMIN_PASSWORD:
             logger.error("Refusing to create the bootstrap platform admin: set ADMIN_EMAIL and an ADMIN_PASSWORD of at least 12 characters")
             return
+        # Only add reference data that is missing: a new ADMIN_EMAIL must never create a second copy of
+        # every plan and module (duplicates break the unique indexes and make plan lookups ambiguous).
         for mod in SYSTEM_MODULES:
-            await db.modules.insert_one({**mod, "id": str(ObjectId()), "created_at": now})
+            await db.modules.update_one({"slug": mod["slug"]}, {"$setOnInsert": {**mod, "id": str(ObjectId()), "created_at": now}}, upsert=True)
         for plan_data in SEED_PLANS:
-            await db.plans.insert_one({**plan_data, "id": str(ObjectId()), "created_at": now, "updated_at": now})
+            await db.plans.update_one({"slug": plan_data["slug"]}, {"$setOnInsert": {**plan_data, "id": str(ObjectId()), "created_at": now, "updated_at": now}}, upsert=True)
         await db.users.insert_one({"id": str(ObjectId()), "email": admin_email, "password_hash": hash_password(configured_password), "name": "Platform Admin", "role": "platform_admin", "business_ids": [], "status": "active", "created_at": now, "updated_at": now})
         logger.info("Reference catalog and platform administrator initialized")
         return
 
+    if await db.businesses.count_documents({}) or await db.users.count_documents({}):
+        # Demo restaurants are only for a completely empty database, never on top of real (or restored) data.
+        logger.warning("Admin %s not found, but the database already has data: not adding demo data", admin_email)
+        return
     logger.info("Seeding database with demo data...")
 
     # Seed system modules
@@ -5483,6 +5499,17 @@ async def run_startup_maintenance():
     else:
         logger.info("Database indexes created")
 
+BACKGROUND_TASKS: set = set()
+
+
+def start_background(coro) -> asyncio.Task:
+    """Start a long-running worker and keep a reference, so it is not garbage-collected and can be stopped cleanly."""
+    task = asyncio.create_task(coro)
+    BACKGROUND_TASKS.add(task)
+    task.add_done_callback(BACKGROUND_TASKS.discard)
+    return task
+
+
 @app.on_event("startup")
 async def startup():
     if not PRODUCTION_CONFIG_STATUS.get("ok", True):
@@ -5499,23 +5526,24 @@ async def startup():
         except Exception as exc:
             logger.exception("Startup maintenance failed after API boot: %s", exc)
 
-    asyncio.create_task(maintenance_task())
+    start_background(maintenance_task())
     if POS_PROVISIONING_WORKER_ENABLED:
-        asyncio.create_task(pos_provisioning_worker())
-    asyncio.create_task(pos_sync_worker.run_forever())
-    asyncio.create_task(pos_privacy_worker.run_forever())
+        start_background(pos_provisioning_worker())
+    start_background(pos_sync_worker.run_forever())
+    start_background(pos_privacy_worker.run_forever())
     if POS_CORE_API_BASE_URL:
         interval = int(os.environ.get("POS_RECONCILE_INTERVAL_SECONDS", "600"))
-        asyncio.create_task(PosReconciler(db, pos_sync_worker, tuple(POS_BRIDGE_RESOURCES), interval).run_forever())
-    asyncio.create_task(pos_entitlement_reconciliation_worker())
-    asyncio.create_task(backups.worker(db, logger))
-    asyncio.create_task(pos_profile_updates.worker.run_forever())
-    asyncio.create_task(pos_product_commands.worker.run_forever())
-    asyncio.create_task(pos_product_commands.recover_forever())
-    asyncio.create_task(pos_outlet_commands.worker.run_forever())
-    asyncio.create_task(pos_outlet_commands.recover_forever())
+        start_background(PosReconciler(db, pos_sync_worker, tuple(POS_BRIDGE_RESOURCES), interval).run_forever())
+    start_background(pos_entitlement_reconciliation_worker())
+    start_background(backups.worker(db, logger))
+    start_background(uptime_watch.worker(db, logger))
+    start_background(pos_profile_updates.worker.run_forever())
+    start_background(pos_product_commands.worker.run_forever())
+    start_background(pos_product_commands.recover_forever())
+    start_background(pos_outlet_commands.worker.run_forever())
+    start_background(pos_outlet_commands.recover_forever())
     if subscription_lifecycle.expiry_mode() != "off":
-        asyncio.create_task(subscription_expiry_worker())
+        start_background(subscription_expiry_worker())
     logger.info("AdminCore API startup ready")
 
 SUBSCRIPTION_EXPIRY_INTERVAL_SECONDS = max(60, int(os.environ.get("SUBSCRIPTION_EXPIRY_INTERVAL_SECONDS", "3600")))
@@ -5671,5 +5699,11 @@ app.add_middleware(
 # ===================================================================
 @app.on_event("shutdown")
 async def shutdown_db_client():
+    # Stop the background workers before closing the database; otherwise each update logs
+    # "Cannot use MongoClient after close" errors from workers still running on the old copy.
+    for task in BACKGROUND_TASKS:
+        task.cancel()
+    if BACKGROUND_TASKS:
+        await asyncio.wait(list(BACKGROUND_TASKS), timeout=10)
     client.close()
 

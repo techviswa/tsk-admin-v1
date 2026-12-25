@@ -53,7 +53,7 @@ test('an unreachable POS or one without feature control is explained, not shown 
   serve(control({ available: false, reason: 'The POS did not answer' }, null), { available: false, code: 'POS_FEATURE_CONTROL_UNSUPPORTED' });
   await act(async () => root.render(<BusinessControlPage />));
   expect(element.textContent).toContain('POS not reachable');
-  expect(element.querySelector('[data-testid="pos-switches-unavailable"]').textContent).toContain('needs its Phase 1 update');
+  expect(element.querySelector('[data-testid="pos-switches-unavailable"]').textContent).toContain('cannot take switch changes from here');
 });
 
 test('read-only staff see the state but no change buttons', async () => {

@@ -3,6 +3,7 @@ import { createRoot } from 'react-dom/client';
 import { ForgotPasswordPage, ResetPasswordPage } from './PasswordResetPages';
 import BackupsEmailCard, { backupIsFresh } from '@/components/BackupsEmailCard';
 import { planLabel } from '@/lib/wording';
+import { monitorState } from '@/components/UptimeCard';
 import api from '@/lib/api';
 
 jest.mock('@/lib/api', () => ({ __esModule: true, default: { get: jest.fn(), post: jest.fn() }, formatApiError: (e) => e?.message || 'failed' }));
@@ -68,4 +69,10 @@ test('a backup is up to date for 36 hours, and plans use the POS names', () => {
   expect(backupIsFresh({ started_at: '2026-12-22T21:30:00Z' }, now)).toBe(false);
   expect(backupIsFresh(null, now)).toBe(false);
   expect([planLabel('pro'), planLabel('business'), planLabel('starter')]).toEqual(['Growth', 'Enterprise', 'Starter']);
+});
+
+test('POS watch wording', () => {
+  expect(monitorState({ status: 'down' }).label).toBe('Down');
+  expect(monitorState({ status: 'up', consecutive_failures: 1 }).label).toBe('Not answering');
+  expect(monitorState({ status: 'up', consecutive_failures: 0 }).label).toBe('Up');
 });

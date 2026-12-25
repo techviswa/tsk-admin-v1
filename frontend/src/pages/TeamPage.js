@@ -92,13 +92,13 @@ export default function TeamPage() {
                 return (
                   <TableRow key={m.id} data-testid={`member-${m.id}`}>
                     <TableCell><p className="font-medium text-zinc-900">{m.name}{self && <span className="text-zinc-400 font-normal"> (you)</span>}</p><p className="text-xs text-zinc-500">{m.email}</p></TableCell>
-                    <TableCell><p className="text-sm">{m.role_label}</p><p className="text-xs text-zinc-500">{ROLE_HELP[m.role]}</p></TableCell>
+                    <TableCell><p className="text-sm">{m.role_label}</p><p className="hidden sm:block text-xs text-zinc-500">{ROLE_HELP[m.role]}</p></TableCell>
                     <TableCell><StatusBadge member={m} /></TableCell>
                     <TableCell className="text-sm">{m.mfa_enabled ? 'On' : <span className="text-amber-700">Off</span>}</TableCell>
                     <TableCell>
                       {!self && (
                         <DropdownMenu>
-                          <DropdownMenuTrigger asChild><Button variant="ghost" size="icon" className="h-7 w-7" aria-label={`Actions for ${m.name}`}><MoreHorizontal className="h-4 w-4" /></Button></DropdownMenuTrigger>
+                          <DropdownMenuTrigger asChild><Button variant="ghost" size="icon" className="h-9 w-9" aria-label={`Actions for ${m.name}`}><MoreHorizontal className="h-4 w-4" /></Button></DropdownMenuTrigger>
                           <DropdownMenuContent align="end" className="w-52">
                             <DropdownMenuItem onClick={() => setRoleFor(m)}><UserCog className="h-3.5 w-3.5 mr-2" />Change role</DropdownMenuItem>
                             {m.status !== 'disabled' && <DropdownMenuItem onClick={() => sendLink(m)}><Mail className="h-3.5 w-3.5 mr-2" />{m.invite_pending ? 'Resend invitation' : 'Send sign-in link'}</DropdownMenuItem>}

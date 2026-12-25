@@ -125,11 +125,11 @@ export default function IntegrationsPage() {
                       </div>
                       <div>
                         <h3 className="text-sm font-medium text-zinc-900">{intg.name}</h3>
-                        <Badge variant="outline" className="text-[10px] mt-0.5">{intg.type}</Badge>
+                        <Badge variant="outline" className="text-xs mt-0.5">{intg.type}</Badge>
                       </div>
                     </div>
                     <DropdownMenu>
-                      <DropdownMenuTrigger asChild><Button variant="ghost" size="icon" className="h-7 w-7"><MoreHorizontal className="h-4 w-4" /></Button></DropdownMenuTrigger>
+                      <DropdownMenuTrigger asChild><Button variant="ghost" size="icon" className="h-9 w-9"><MoreHorizontal className="h-4 w-4" /></Button></DropdownMenuTrigger>
                       <DropdownMenuContent align="end" className="w-40">
                         <DropdownMenuItem onClick={() => toggleStatus(intg)}>{intg.status === 'active' ? 'Deactivate' : 'Activate'}</DropdownMenuItem>
                         <DropdownMenuItem onClick={() => openEdit(intg)}><Pencil className="h-3.5 w-3.5 mr-2" />Edit</DropdownMenuItem>
@@ -138,8 +138,8 @@ export default function IntegrationsPage() {
                     </DropdownMenu>
                   </div>
                   <div className="flex items-center gap-2">
-                    <Badge className={`text-[11px] ${STATUS_COLORS[intg.status] || STATUS_COLORS.inactive}`}>{intg.status}</Badge>
-                    {intg.webhook_url && <span className="text-[10px] text-zinc-400 font-mono truncate">{intg.webhook_url}</span>}
+                    <Badge className={`text-xs ${STATUS_COLORS[intg.status] || STATUS_COLORS.inactive}`}>{intg.status}</Badge>
+                    {intg.webhook_url && <span className="text-xs text-zinc-400 font-mono truncate">{intg.webhook_url}</span>}
                   </div>
                 </CardContent>
               </Card>

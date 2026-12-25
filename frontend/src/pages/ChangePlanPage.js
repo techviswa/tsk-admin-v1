@@ -23,9 +23,12 @@ const price = (plan, cycle) => {
 
 export default function ChangePlanPage() {
   const { user } = useAuth();
-  const { businesses, selectedBusiness } = useBusiness();
+  const { businesses, selectedBusiness, selectBusiness } = useBusiness();
   const canChange = hasPlatformPermission(user, 'subscriptions.write');
-  const [businessId, setBusinessId] = useState(() => new URLSearchParams(window.location.search).get('business') || selectedBusiness?.id || '');
+  const [businessId, setLocalBusinessId] = useState(() => new URLSearchParams(window.location.search).get('business') || selectedBusiness?.id || '');
+  // The page and the picker at the top always show the same restaurant.
+  const setBusinessId = (id) => { setLocalBusinessId(id); const match = businesses.find(b => b.id === id); if (match && match.id !== selectedBusiness?.id) selectBusiness(match); };
+  useEffect(() => { if (selectedBusiness?.id) setLocalBusinessId(selectedBusiness.id); }, [selectedBusiness?.id]);
   const [plans, setPlans] = useState([]);
   const [planId, setPlanId] = useState('');
   const [cycle, setCycle] = useState('monthly');

@@ -48,7 +48,7 @@ function formatSyncTime(value) {
   if (!value) return '-';
   const date = new Date(value);
   if (Number.isNaN(date.getTime())) return '-';
-  return date.toLocaleString();
+  return date.toLocaleString('en-IN', { dateStyle: 'medium', timeStyle: 'short' });
 }
 
 function errorText(error) {
@@ -211,10 +211,10 @@ export default function POSBridgePage() {
           <h1 className="text-2xl font-heading font-semibold text-zinc-950 tracking-tight">POS connection</h1>
           </div>
           <p className="text-sm text-zinc-500 mt-1">
-            AdminCore keeps a copy of every POS area and refreshes it automatically. Check here that everything is up to date.
+            The admin panel keeps a copy of every POS area and refreshes it automatically. Check here that everything is up to date.
           </p>
         </div>
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
           <Button variant="outline" size="sm" onClick={() => load()} disabled={loading} className="gap-1.5">
             <RefreshCw className={`h-3.5 w-3.5 ${loading ? 'animate-spin' : ''}`} />Reload
           </Button>
@@ -254,7 +254,7 @@ export default function POSBridgePage() {
           </div>
           {'api_key_configured' in (config || {}) ? (
             <div className="flex flex-col gap-1">
-              <Badge variant="outline" className="text-[11px]">{config.api_key_configured ? 'Connection key set' : 'No connection key'}</Badge>
+              <Badge variant="outline" className="text-xs">{config.api_key_configured ? 'Connection key set' : 'No connection key'}</Badge>
             </div>
           ) : null}
         </CardContent>
@@ -291,7 +291,7 @@ export default function POSBridgePage() {
                   <TableCell className="py-3 font-medium text-zinc-900">{resource.label}</TableCell>
                   {technical && <TableCell className="py-3 text-xs font-mono text-zinc-500">/api/{(resource.endpoint_candidates || [resource.endpoint]).join(' | /api/')}</TableCell>}
                   {technical && <TableCell className="py-3 text-xs font-mono text-zinc-500">{resource.collection}</TableCell>}
-                  {technical && <TableCell className="py-3"><Badge variant="outline" className="text-[11px]">{MODE_LABELS[resource.mode] || resource.mode}</Badge></TableCell>}
+                  {technical && <TableCell className="py-3"><Badge variant="outline" className="text-xs">{MODE_LABELS[resource.mode] || resource.mode}</Badge></TableCell>}
                   <TableCell className="py-3 text-sm text-zinc-600">{resource.local_count}</TableCell>
                   <TableCell className="py-3 text-sm text-zinc-600">
                     {formatSyncTime(resource.last_sync?.finished_at)}
@@ -304,7 +304,7 @@ export default function POSBridgePage() {
                   <TableCell className="py-3">
                     {resource.last_sync ? (
                       <div className="space-y-1">
-                        <Badge variant="outline" className={`text-[11px] ${SYNC_STATUS_CLASSES[resource.last_sync.status] || 'bg-zinc-50 text-zinc-600 border-zinc-200'}`}>
+                        <Badge variant="outline" className={`text-xs ${SYNC_STATUS_CLASSES[resource.last_sync.status] || 'bg-zinc-50 text-zinc-600 border-zinc-200'}`}>
                           {resource.last_sync.status === 'success' && <CheckCircle2 className="h-3 w-3 mr-1" />}
                           {resource.last_sync.status === 'partial' && <AlertCircle className="h-3 w-3 mr-1" />}
                           {resource.last_sync.status === 'failed' && <XCircle className="h-3 w-3 mr-1" />}
@@ -317,7 +317,7 @@ export default function POSBridgePage() {
                         )}
                       </div>
                     ) : (
-                      <Badge variant="outline" className="text-[11px] bg-zinc-50 text-zinc-500 border-zinc-200">
+                      <Badge variant="outline" className="text-xs bg-zinc-50 text-zinc-500 border-zinc-200">
                         <Clock3 className="h-3 w-3 mr-1" />Not refreshed yet
                       </Badge>
                     )}
@@ -362,8 +362,8 @@ export default function POSBridgePage() {
               {lastResultRows.map(row => (
                 <div key={row.key} className="rounded-md border border-zinc-200 bg-white p-3">
                   <div className="flex items-center justify-between gap-2">
-                    <p className="text-sm font-medium text-zinc-900">{resources.find(resource => resource.key === row.key)?.label || row.key}</p>
-                    <Badge variant="outline" className={`text-[11px] ${SYNC_STATUS_CLASSES[row.status] || 'bg-zinc-50 text-zinc-600 border-zinc-200'}`}>
+                    <p className="text-sm font-medium text-zinc-900">{resources.find(resource => resource.key === row.key)?.label || ({ 'tenant-entitlements': 'Plan & features' }[row.key]) || String(row.key).replace(/-/g, ' ').replace(/^./, c => c.toUpperCase())}</p>
+                    <Badge variant="outline" className={`text-xs ${SYNC_STATUS_CLASSES[row.status] || 'bg-zinc-50 text-zinc-600 border-zinc-200'}`}>
                       {SYNC_STATUS_WORDS[row.status || (row.error_count ? 'failed' : 'success')] || row.status}
                     </Badge>
                   </div>
@@ -393,7 +393,7 @@ export default function POSBridgePage() {
               What the POS has now: {livePreview?.resource?.label}
             </DialogTitle>
             <p className="text-sm text-zinc-500">
-              A look at the POS right now. Nothing is saved; press “Save this to AdminCore” to update the copy here.
+              A look at the POS right now. Nothing is saved; press “Save this here” to update the copy here.
             </p>
           </DialogHeader>
           <div className="px-5 py-3 border-b border-zinc-100 flex items-center justify-between">
@@ -402,7 +402,7 @@ export default function POSBridgePage() {
             </div>
             {livePreview?.resource && (
               <Button size="sm" className="bg-blue-600 hover:bg-blue-700 gap-1.5" disabled={setupRequired || Boolean(syncing)} onClick={() => syncResource(livePreview.resource.key)}>
-                <RotateCw className={`h-3.5 w-3.5 ${syncing === livePreview.resource.key ? 'animate-spin' : ''}`} />Save this to AdminCore
+                <RotateCw className={`h-3.5 w-3.5 ${syncing === livePreview.resource.key ? 'animate-spin' : ''}`} />Save this here
               </Button>
             )}
           </div>
@@ -415,7 +415,7 @@ export default function POSBridgePage() {
                   <TableHeader>
                     <TableRow className="bg-zinc-50 hover:bg-zinc-50">
                       {previewColumns.map(column => (
-                        <TableHead key={column} className="text-[11px] font-semibold uppercase tracking-widest text-zinc-500 whitespace-nowrap">{column}</TableHead>
+                        <TableHead key={column} className="text-xs font-semibold uppercase tracking-widest text-zinc-500 whitespace-nowrap">{column}</TableHead>
                       ))}
                     </TableRow>
                   </TableHeader>

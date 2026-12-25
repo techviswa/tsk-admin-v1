@@ -6,6 +6,7 @@ import { Card, CardContent } from '@/components/ui/card';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
 import { CheckCircle2, AlertTriangle, RefreshCw } from 'lucide-react';
 import BackupsEmailCard from '@/components/BackupsEmailCard';
+import UptimeCard from '@/components/UptimeCard';
 
 export const QUEUE_LABELS = {
   pos_change_jobs: 'POS sync jobs',
@@ -61,6 +62,7 @@ export default function SystemHealthPage() {
       </div>
 
       <BackupsEmailCard />
+      <UptimeCard />
 
       {error && <Card className="border-red-200"><CardContent className="p-5 text-sm text-red-700">{error}</CardContent></Card>}
 
@@ -71,7 +73,7 @@ export default function SystemHealthPage() {
               <div><p className="text-xs text-zinc-500">Overall</p><Status ok={health.healthy} okText="All systems healthy" /></div>
               <div><p className="text-xs text-zinc-500">POS connection</p><Status ok={health.bridge?.healthy} okText="Connected" badText={health.bridge?.configured ? 'Problem' : 'Not configured'} /></div>
               <div><p className="text-xs text-zinc-500">Database</p><Status ok={health.indexes?.healthy} /></div>
-              <p className="text-xs text-zinc-500 ml-auto">Checked {health.checked_at ? new Date(health.checked_at).toLocaleString() : '—'}</p>
+              <p className="text-xs text-zinc-500 ml-auto">Checked {health.checked_at ? new Date(health.checked_at).toLocaleString('en-IN', { dateStyle: 'medium', timeStyle: 'short' }) : '—'}</p>
             </CardContent>
           </Card>
 
@@ -116,8 +118,9 @@ export default function SystemHealthPage() {
               </div>
               {health.indexes?.problems?.length > 0 && (
                 <div>
-                  <p className="text-sm font-medium text-zinc-900">Database problems</p>
-                  <ul className="list-disc pl-5 text-sm text-red-700">{health.indexes.problems.map((p, i) => <li key={i}>{typeof p === 'string' ? p : JSON.stringify(p)}</li>)}</ul>
+                  <p className="text-sm font-medium text-zinc-900">{health.indexes.problems.length} database check{health.indexes.problems.length === 1 ? '' : 's'} need attention</p>
+                  <p className="text-sm text-zinc-600">Everything still works, but some lists may load more slowly. Send this to Taskoora support.</p>
+                  <details className="mt-1 text-xs text-zinc-500"><summary className="cursor-pointer">Technical details</summary><ul className="list-disc pl-5 mt-1 break-all">{health.indexes.problems.map((p, i) => <li key={i}>{typeof p === 'string' ? p : JSON.stringify(p)}</li>)}</ul></details>
                 </div>
               )}
             </CardContent>

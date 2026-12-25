@@ -18,7 +18,7 @@ test('dashboard money retains cents and the actual source currency', () => {
   expect(formatStatValue(12.45, { currency: true, currencyCode: 'USD' })).toContain('12.45');
   expect(formatStatValue(12.45, { currency: true, currencyCode: 'USD' })).not.toContain('₹');
   expect(formatStatValue(12.45, { currency: true, currencyCode: 'INR' })).toContain('₹');
-  expect(formatStatValue(12.45, { currency: true, currencyCode: 'unspecified' })).toBe('12.45');
+  expect(formatStatValue(12.45, { currency: true, currencyCode: 'unspecified' })).toBe('₹12.45'); // rupees when the POS did not say
 });
 
 test('overview failures retain unknown values, retry recovers, and metadata refreshes do not refetch', async () => {

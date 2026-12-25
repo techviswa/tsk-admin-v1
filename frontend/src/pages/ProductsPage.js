@@ -153,11 +153,11 @@ export default function ProductsPage() {
         <Table>
           <TableHeader>
             <TableRow className="bg-zinc-50 hover:bg-zinc-50">
-              <TableHead className="text-[11px] font-semibold uppercase tracking-widest text-zinc-500">Name</TableHead>
-              <TableHead className="text-[11px] font-semibold uppercase tracking-widest text-zinc-500">Category</TableHead>
-              <TableHead className="text-[11px] font-semibold uppercase tracking-widest text-zinc-500">Price</TableHead>
-              <TableHead className="text-[11px] font-semibold uppercase tracking-widest text-zinc-500">Stock</TableHead>
-              <TableHead className="text-[11px] font-semibold uppercase tracking-widest text-zinc-500">Status</TableHead>
+              <TableHead className="text-xs font-semibold uppercase tracking-widest text-zinc-500">Name</TableHead>
+              <TableHead className="text-xs font-semibold uppercase tracking-widest text-zinc-500">Category</TableHead>
+              <TableHead className="text-xs font-semibold uppercase tracking-widest text-zinc-500">Price</TableHead>
+              <TableHead className="text-xs font-semibold uppercase tracking-widest text-zinc-500">Stock</TableHead>
+              <TableHead className="text-xs font-semibold uppercase tracking-widest text-zinc-500">Status</TableHead>
               <TableHead className="w-10" />
             </TableRow>
           </TableHeader>
@@ -174,11 +174,11 @@ export default function ProductsPage() {
                   </div>
                 </TableCell>
                 <TableCell className="text-zinc-600 py-3">{product.category || '-'}</TableCell>
-                <TableCell className="text-zinc-600 py-3">{Number(product.price || 0).toFixed(2)}</TableCell>
+                <TableCell className="text-zinc-600 py-3">{new Intl.NumberFormat('en-IN', { style: 'currency', currency: 'INR' }).format(Number(product.price || 0))}</TableCell>
                 <TableCell className="text-zinc-600 py-3">{product.stock ?? 0}</TableCell>
                 <TableCell className="py-3">
-                  <Badge aria-disabled={product.pos_sync_pending || selectedBusiness.pos_connection_state === 'setup_required' || undefined} className={`text-[11px] cursor-pointer ${product.active === false ? 'bg-zinc-100 text-zinc-600 border-zinc-200' : 'bg-emerald-100 text-emerald-700 border-emerald-200'}`} onClick={() => { if (!product.pos_sync_pending) toggleActive(product); }}>
-                    {product.pos_sync_pending ? (product.pos_command_status === 'needs_reconciliation' ? 'Mapping review needed' : product.pos_command_status === 'failed' ? 'POS update failed' : 'POS update pending') : product.active === false ? 'inactive' : 'active'}
+                  <Badge aria-disabled={product.pos_sync_pending || selectedBusiness.pos_connection_state === 'setup_required' || undefined} className={`text-xs cursor-pointer ${product.active === false ? 'bg-zinc-100 text-zinc-600 border-zinc-200' : 'bg-emerald-100 text-emerald-700 border-emerald-200'}`} onClick={() => { if (!product.pos_sync_pending) toggleActive(product); }}>
+                    {product.pos_sync_pending ? (product.pos_command_status === 'needs_reconciliation' ? 'Mapping review needed' : product.pos_command_status === 'failed' ? 'POS update failed' : 'POS update pending') : product.active === false ? 'Hidden' : 'On sale'}
                   </Badge>
                   {product.pos_sync_error && <p className="mt-1 max-w-xs text-xs text-red-600">{product.pos_sync_error.message}</p>}
                   {product.pos_command_status === 'failed' && <Button variant="outline" size="sm" onClick={async () => { try { await api.post(`/products/${product.id}/retry-pos`); toast.info('Retry queued'); fetchProducts(); } catch (error) { toast.error(formatApiError(error)); } }}>Retry POS update</Button>}
@@ -186,7 +186,7 @@ export default function ProductsPage() {
                 </TableCell>
                 <TableCell className="py-3">
                   <DropdownMenu>
-                    <DropdownMenuTrigger asChild><Button variant="ghost" size="icon" className="h-7 w-7"><MoreHorizontal className="h-4 w-4" /></Button></DropdownMenuTrigger>
+                    <DropdownMenuTrigger asChild><Button variant="ghost" size="icon" className="h-9 w-9"><MoreHorizontal className="h-4 w-4" /></Button></DropdownMenuTrigger>
                     <DropdownMenuContent align="end" className="w-36">
                       <DropdownMenuItem disabled={product.pos_sync_pending || selectedBusiness.pos_connection_state === 'setup_required'} onClick={() => openEdit(product)}><Pencil className="h-3.5 w-3.5 mr-2" />Edit</DropdownMenuItem>
                       <DropdownMenuItem disabled={product.pos_sync_pending || selectedBusiness.pos_connection_state === 'setup_required'} onClick={() => handleDelete(product)} className="text-red-600 focus:text-red-600"><Trash2 className="h-3.5 w-3.5 mr-2" />Delete</DropdownMenuItem>

@@ -59,6 +59,15 @@ async def ensure_business_module_row(business_id: str, module_slug: str) -> dict
         raise HTTPException(409, "Module settings changed during initialization; retry the request")
     return existing
 
+def effective_module_enabled(row: Optional[dict], module: Optional[dict], allowed_modules) -> bool:
+    """A switch a person changed on purpose wins. Otherwise a module follows the plan: core modules are
+    always on, others are on when the plan includes them. (Rows used to start "off" for every non-core
+    module, so paying restaurants had features blocked here that the POS gave them.)"""
+    if row and row.get("explicit_toggle"):
+        return bool(row.get("enabled"))
+    return bool((module or {}).get("is_core")) or (module or {}).get("slug") in set(allowed_modules or [])
+
+
 async def require_business_module_enabled(business_id: Optional[str], module_slug: Optional[str]):
     if not business_id or not module_slug:
         return
@@ -75,8 +84,13 @@ async def require_business_module_enabled(business_id: Optional[str], module_slu
     if base_feature:
         await require_feature(business_id, base_feature)
     row = await ensure_business_module_row(business_id, module_slug)
-    if not row.get("enabled", False):
-        module = await db.modules.find_one({"slug": module_slug}, {"_id": 0, "name": 1})
+    enabled = bool(row.get("enabled", False))
+    module = None
+    if not row.get("explicit_toggle"):
+        module = await db.modules.find_one({"slug": module_slug}, {"_id": 0, "name": 1, "slug": 1, "is_core": 1})
+        enabled = effective_module_enabled(row, module, (await get_business_entitlements(business_id)).get("modules_allowed", []))
+    if not enabled:
+        module = module or await db.modules.find_one({"slug": module_slug}, {"_id": 0, "name": 1})
         label = module.get("name") if module else module_slug
         raise_entitlement_error("MODULE_DISABLED", module=module_slug, detail=f"{label} module is disabled for this business")
 

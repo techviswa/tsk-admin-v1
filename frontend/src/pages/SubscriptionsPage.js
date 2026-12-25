@@ -14,7 +14,8 @@ import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, D
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
 import { useNavigate } from 'react-router-dom';
 import { useBusiness } from '@/components/layout/DashboardLayout';
-import { subscriptionStatusLabel } from '@/lib/wording';
+import { PLAN_WORDS, subscriptionStatusLabel } from '@/lib/wording';
+import { formatRupees } from '@/pages/NewBusinessWizard';
 import { useAuth } from '@/contexts/AuthContext';
 import { hasPlatformPermission } from '@/lib/permissions';
 import { MoreHorizontal, ArrowUpDown, XCircle, PlayCircle, PauseCircle, MapPin, Users, Blocks, Plug, Building2, CalendarDays, Link2, IndianRupee, HandCoins, CalendarPlus, Printer } from 'lucide-react';
@@ -29,9 +30,9 @@ const STATUS_COLORS = {
 };
 
 const LIFECYCLE_TEXT = {
-  off: 'Off: statuses change only when staff or Razorpay change them',
-  trials: 'Trials expire automatically at their end date',
-  all: 'Trials and unpaid periods expire automatically',
+  off: 'Off. Trials and unpaid plans only end when you change them (or Razorpay does).',
+  trials: 'Trials end by themselves on their end date.',
+  all: 'Trials and unpaid plans end by themselves.',
 };
 
 function UsageBar({ label, used, max, icon: Icon }) {
@@ -194,7 +195,6 @@ export default function SubscriptionsPage() {
               <span className="font-medium text-zinc-900">Automatic expiry: </span>
               <span className="text-zinc-700">{LIFECYCLE_TEXT[lifecycle.mode] || lifecycle.mode}</span>
               {lifecycle.mode === 'all' && <span className="text-zinc-500"> · {lifecycle.grace_days}-day grace period</span>}
-              <p className="text-xs text-zinc-500 mt-0.5">Changed with the {lifecycle.setting} server setting.</p>
             </div>
             {hasPlatformPermission(user, 'subscriptions.write') && lifecycle.mode !== 'off' && (
               <Button variant="outline" size="sm" onClick={runLifecycle} disabled={lifecycleRunning}>{lifecycleRunning ? 'Checking…' : 'Run expiry check now'}</Button>
@@ -213,10 +213,10 @@ export default function SubscriptionsPage() {
                   Usage & Entitlements: {subscriptions.find(s => s.business_id === detailBizId)?.business_name}
                 </h3>
                 <div className="flex items-center gap-2 mt-1">
-                  <Badge className={`text-[10px] ${STATUS_COLORS[entitlements.subscription?.status] || ''}`}>{subscriptionStatusLabel(entitlements.subscription?.status)}</Badge>
+                  <Badge className={`text-xs ${STATUS_COLORS[entitlements.subscription?.status] || ''}`}>{subscriptionStatusLabel(entitlements.subscription?.status)}</Badge>
                   <span className="text-xs text-zinc-500">{entitlements.plan?.name} plan</span>
                   {entitlements.subscription?.trial_end && (
-                    <span className="text-xs text-zinc-400 flex items-center gap-1"><CalendarDays className="h-3 w-3" />Trial ends {new Date(entitlements.subscription.trial_end).toLocaleDateString()}</span>
+                    <span className="text-xs text-zinc-400 flex items-center gap-1"><CalendarDays className="h-3 w-3" />Trial ends {new Date(entitlements.subscription.trial_end).toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric' })}</span>
                   )}
                 </div>
               </div>
@@ -281,12 +281,12 @@ export default function SubscriptionsPage() {
         <Table>
           <TableHeader>
             <TableRow className="bg-zinc-50 hover:bg-zinc-50">
-              <TableHead className="text-[11px] font-semibold uppercase tracking-widest text-zinc-500">Business</TableHead>
-              <TableHead className="text-[11px] font-semibold uppercase tracking-widest text-zinc-500">Plan</TableHead>
-              <TableHead className="text-[11px] font-semibold uppercase tracking-widest text-zinc-500">Status</TableHead>
-              <TableHead className="text-[11px] font-semibold uppercase tracking-widest text-zinc-500">Billing</TableHead>
-              <TableHead className="text-[11px] font-semibold uppercase tracking-widest text-zinc-500">Renews / ends</TableHead>
-              <TableHead className="text-[11px] font-semibold uppercase tracking-widest text-zinc-500">Price</TableHead>
+              <TableHead className="text-xs font-semibold uppercase tracking-widest text-zinc-500">Business</TableHead>
+              <TableHead className="text-xs font-semibold uppercase tracking-widest text-zinc-500">Plan</TableHead>
+              <TableHead className="text-xs font-semibold uppercase tracking-widest text-zinc-500">Status</TableHead>
+              <TableHead className="text-xs font-semibold uppercase tracking-widest text-zinc-500">Billing</TableHead>
+              <TableHead className="text-xs font-semibold uppercase tracking-widest text-zinc-500">Renews / ends</TableHead>
+              <TableHead className="text-xs font-semibold uppercase tracking-widest text-zinc-500">Price</TableHead>
               <TableHead className="w-10" />
             </TableRow>
           </TableHeader>
@@ -298,21 +298,23 @@ export default function SubscriptionsPage() {
             ) : subscriptions.map(sub => (
               <TableRow key={sub.id} className="hover:bg-zinc-50/50" data-testid={`subscription-row-${sub.business_slug}`}>
                 <TableCell className="font-medium text-zinc-900 py-3">{sub.business_name}</TableCell>
-                <TableCell className="py-3"><Badge variant="outline" className="text-[11px]">{sub.plan_name}</Badge></TableCell>
+                <TableCell className="py-3"><Badge variant="outline" className="text-xs">{PLAN_WORDS[sub.plan_slug] || sub.plan_name}</Badge></TableCell>
                 <TableCell className="py-3">
-                  <Badge className={`text-[11px] ${STATUS_COLORS[sub.status] || 'bg-zinc-100'}`}>{subscriptionStatusLabel(sub.status)}</Badge>
-                  {sub.billing_provider === 'razorpay' && sub.billing_provider_id && <Badge variant="outline" className="text-[10px] ml-1">auto-pay</Badge>}
-                  {sub.cancel_at_period_end && sub.status !== 'cancelled' && sub.current_period_end && <Badge variant="outline" className="text-[10px] ml-1 border-amber-300 text-amber-800">ends {new Date(sub.current_period_end).toLocaleDateString('en-IN')}</Badge>}
-                  {sub.pending_checkout && <Badge variant="outline" className="text-[10px] ml-1">payment started</Badge>}
+                  <Badge className={`text-xs ${STATUS_COLORS[sub.status] || 'bg-zinc-100'}`}>{subscriptionStatusLabel(sub.status)}</Badge>
+                  {sub.billing_provider === 'razorpay' && sub.billing_provider_id && <Badge variant="outline" className="text-xs ml-1">auto-pay</Badge>}
+                  {sub.cancel_at_period_end && sub.status !== 'cancelled' && sub.current_period_end && <Badge variant="outline" className="text-xs ml-1 border-amber-300 text-amber-800">ends {new Date(sub.current_period_end).toLocaleDateString('en-IN')}</Badge>}
+                  {sub.pending_checkout && <Badge variant="outline" className="text-xs ml-1">payment started</Badge>}
                 </TableCell>
                 <TableCell className="text-zinc-600 py-3 text-sm capitalize">{sub.billing_cycle}</TableCell>
                 <TableCell className="text-zinc-500 py-3 text-xs">{['trial', 'trialing'].includes(sub.status) ? (sub.trial_end ? `Trial ends ${inDate(sub.trial_end)}` : 'Trial (no end date)') : inDate(sub.current_period_end)}</TableCell>
                 <TableCell className="text-zinc-700 py-3 text-sm font-medium">
-                  ₹{sub.plan_pricing?.[sub.billing_cycle] || 0}/{sub.billing_cycle === 'monthly' ? 'mo' : 'yr'}
+                  {Number(sub.plan_pricing?.[sub.billing_cycle]) > 0
+                    ? `${formatRupees(sub.plan_pricing[sub.billing_cycle])} a ${sub.billing_cycle === 'yearly' ? 'year' : 'month'}`
+                    : sub.plan_slug === 'free' ? 'Free' : 'Price agreed'}
                 </TableCell>
                 <TableCell className="py-3">
                   <DropdownMenu>
-                    <DropdownMenuTrigger asChild><Button variant="ghost" size="icon" className="h-7 w-7"><MoreHorizontal className="h-4 w-4" /></Button></DropdownMenuTrigger>
+                    <DropdownMenuTrigger asChild><Button variant="ghost" size="icon" className="h-9 w-9"><MoreHorizontal className="h-4 w-4" /></Button></DropdownMenuTrigger>
                     <DropdownMenuContent align="end" className="w-44">
                       <DropdownMenuItem onClick={() => viewEntitlements(sub.business_id)} data-testid={`view-usage-${sub.business_slug}`}><Blocks className="h-3.5 w-3.5 mr-2" />View Usage</DropdownMenuItem>
                       <DropdownMenuItem onClick={() => navigate(`/change-plan?business=${sub.business_id}`)}><ArrowUpDown className="h-3.5 w-3.5 mr-2" />Change plan…</DropdownMenuItem>

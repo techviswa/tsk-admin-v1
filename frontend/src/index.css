@@ -5,6 +5,9 @@
 @tailwind utilities;
 
 @layer base {
+  /* Tick boxes large enough to hit with a finger; their labels are tappable too. */
+  input[type='checkbox'] { width: 1.125rem; height: 1.125rem; }
+
     :root {
         --background: 240 5% 96%;
         --foreground: 240 10% 3.9%;
@@ -56,6 +59,7 @@ code {
 }
 
 @layer base {
+
     * {
         @apply border-border;
     }
@@ -65,6 +69,7 @@ code {
 }
 
 @layer base {
+
     [data-debug-wrapper="true"] {
         display: contents !important;
     }

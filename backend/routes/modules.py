@@ -7,7 +7,7 @@ from platform_rbac import has_platform_permission
 from core.audit import create_audit_log
 from core.catalog import MODULE_BASE_FEATURE
 from core.database import db
-from core.entitlements import enforce_limit, ensure_business_module_row, get_business_entitlements, get_business_plan, has_feature, raise_entitlement_error
+from core.entitlements import effective_module_enabled, enforce_limit, ensure_business_module_row, get_business_entitlements, get_business_plan, has_feature, raise_entitlement_error
 from core.models import ModuleToggle
 from core.security import get_current_user, require_business_management, validate_business_access
 
@@ -36,7 +36,8 @@ async def list_business_modules(business_id: str, request: Request):
         base_feature = MODULE_BASE_FEATURE.get(mod["slug"])
         result.append({
             **mod,
-            "enabled": bm.get("enabled", False),
+            "enabled": effective_module_enabled(bm, mod, allowed_modules),
+            "follows_plan": not bm.get("explicit_toggle"),
             "config": bm.get("config", {}),
             "business_id": business_id,
             "included": mod["slug"] in allowed_modules,

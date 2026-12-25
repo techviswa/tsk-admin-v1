@@ -7,6 +7,7 @@ import { Button } from '@/components/ui/button';
 import { Card, CardContent } from '@/components/ui/card';
 import { friendlyError } from '@/pages/POSBridgePage';
 import { AlertTriangle, CheckCircle2, Loader2, RefreshCw, Stethoscope, XCircle, MinusCircle } from 'lucide-react';
+import ChooseBusiness from '@/components/ChooseBusiness';
 
 // Each check answers one question with ok / warn / fail and, when something is wrong, offers the fix.
 export function diagnose({ business, connection, control, resources, switches }) {
@@ -14,8 +15,8 @@ export function diagnose({ business, connection, control, resources, switches })
   const linked = Boolean(business?.pos_external_id && business?.pos_tenant_id);
 
   checks.push(!connection?.configured
-    ? { id: 'server', state: 'fail', title: 'AdminCore is connected to a POS', text: 'No POS address is set on the AdminCore server. Taskoora support sets it.', fix: null }
-    : { id: 'server', state: 'ok', title: 'AdminCore is connected to a POS', text: 'The POS address is set.' });
+    ? { id: 'server', state: 'fail', title: 'The admin panel is connected to a POS', text: 'No POS address is set on the server. Taskoora support sets it.', fix: null }
+    : { id: 'server', state: 'ok', title: 'The admin panel is connected to a POS', text: 'The POS address is set.' });
 
   if (business?.pos_connection_state === 'setup_required' || !linked) {
     const status = business?.pos_provisioning_status;
@@ -38,7 +39,7 @@ export function diagnose({ business, connection, control, resources, switches })
   if (!control?.desired) {
     checks.push({ id: 'plan', state: 'warn', title: 'The POS runs the right plan', text: 'This business has no active subscription, so there is no plan to send.', fix: { label: 'Change a plan', to: '/change-plan' } });
   } else if (control.in_sync) {
-    checks.push({ id: 'plan', state: 'ok', title: 'The POS runs the right plan', text: 'Plan, features and limits match AdminCore.' });
+    checks.push({ id: 'plan', state: 'ok', title: 'The POS runs the right plan', text: 'Plan, features and limits match what is set here.' });
   } else if (control.in_sync === false) {
     const failed = control.delivery?.status === 'failed';
     checks.push({ id: 'plan', state: failed ? 'fail' : 'warn', title: 'The POS runs the right plan',
@@ -62,8 +63,8 @@ export function diagnose({ business, connection, control, resources, switches })
   }
 
   checks.push(switches?.available
-    ? { id: 'switches', state: 'ok', title: 'Feature switches can be changed from here', text: 'The POS accepts switch changes from AdminCore.' }
-    : { id: 'switches', state: 'warn', title: 'Feature switches can be changed from here', text: switches?.code === 'POS_FEATURE_CONTROL_UNSUPPORTED' ? 'This POS version does not accept switch changes from AdminCore yet.' : 'Could not read the POS switches.' });
+    ? { id: 'switches', state: 'ok', title: 'Feature switches can be changed from here', text: 'The POS accepts switch changes from here.' }
+    : { id: 'switches', state: 'warn', title: 'Feature switches can be changed from here', text: switches?.code === 'POS_FEATURE_CONTROL_UNSUPPORTED' ? 'This POS version cannot take switch changes from here yet.' : 'Could not read the POS switches.' });
   return checks;
 }
 
@@ -110,10 +111,7 @@ export default function PosCheckupPage() {
 
   if (!businessId) {
     return (
-      <div className="max-w-2xl space-y-4">
-        <h1 className="text-2xl font-heading font-semibold text-zinc-950">POS check-up</h1>
-        <Card><CardContent className="p-8 text-center text-sm text-zinc-500">Choose a business with the switcher at the top ({businesses.length} available) to check its POS.</CardContent></Card>
-      </div>
+      <ChooseBusiness title="POS check-up" purpose="Choose a restaurant to check its POS connection." />
     );
   }
 
@@ -153,7 +151,7 @@ export default function PosCheckupPage() {
           ))}
         </CardContent></Card>
       )}
-      <p className="text-xs text-zinc-500">Need more detail? <Link to="/pos-bridge" className="text-blue-600 hover:underline">POS connection</Link> lists every area, and <Link to="/system-health" className="text-blue-600 hover:underline">System health</Link> shows background jobs.</p>
+      <p className="text-sm text-zinc-500 leading-8">Need more detail? <Link to="/pos-bridge" className="text-blue-600 hover:underline py-2">POS connection</Link> lists every area, and <Link to="/system-health" className="text-blue-600 hover:underline py-2">System health</Link> shows background jobs.</p>
     </div>
   );
 }

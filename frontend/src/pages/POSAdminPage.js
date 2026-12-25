@@ -2,7 +2,9 @@
 // Area settings and record conversion live in lib/posAdminRecords.js; the pieces of the screen in
 // components/pos-admin/.
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { useParams } from 'react-router-dom';
+import { Link, useParams } from 'react-router-dom';
+import PosPageHeader from '@/components/pos-admin/PosPageHeader';
+import { statusWords } from '@/components/pos-admin/PosAdminFilters';
 import { useBusiness } from '@/components/layout/DashboardLayout';
 import api, { formatApiError } from '@/lib/api';
 import { displayValue } from '@/lib/posOperations';
@@ -14,7 +16,7 @@ import PosAdminTable from '@/components/pos-admin/PosAdminTable';
 import PosAdminRecordSheet from '@/components/pos-admin/PosAdminRecordSheet';
 import { toast } from 'sonner';
 import { Button } from '@/components/ui/button';
-import { Plus, RefreshCw } from 'lucide-react';
+import { Plus } from 'lucide-react';
 
 export default function POSAdminPage() {
   const { resource = 'sales-orders' } = useParams();
@@ -47,6 +49,7 @@ export default function POSAdminPage() {
   const data = snapshot?.scope === scope ? snapshot.value : { records: [], statuses: [], summary: {} };
   const hasSnapshot = snapshot?.scope === scope;
   const loadError = failure?.scope === scope ? failure.message : '';
+  const switchedOff = failure?.scope === scope && ['MODULE_DISABLED', 'FEATURE_NOT_INCLUDED'].includes(failure.code);
   const connected = Boolean(businesses.find(business => business.id === effectiveBusinessId)?.pos_external_id);
   const posOwned = record => connected || record?.pos_synced || Boolean(record?.pos_external_id);
   const requestVersion = useRef(0);
@@ -84,7 +87,12 @@ export default function POSAdminPage() {
       const { data: result } = await api.get(`/pos-admin/${resource}`, { params });
       if (version === requestVersion.current) setSnapshot({ scope, value: result });
     } catch (err) {
-      if (version === requestVersion.current) { setFailure({ scope, message: formatApiError(err) }); toast.error(formatApiError(err)); }
+      if (version === requestVersion.current) {
+        const code = err?.response?.data?.detail?.code;
+        setFailure({ scope, code, message: formatApiError(err) });
+        // A switched-off module is shown on the page itself; a popup on top would say the same thing twice.
+        if (code !== 'MODULE_DISABLED' && code !== 'FEATURE_NOT_INCLUDED') toast.error(formatApiError(err));
+      }
     } finally {
       if (version === requestVersion.current) setLoading(false);
     }
@@ -247,35 +255,32 @@ export default function POSAdminPage() {
 
   return (
     <div className="space-y-6" data-testid={`pos-admin-${resource}`}>
-      <div className="flex flex-col gap-4 lg:flex-row lg:items-end lg:justify-between">
-        <div>
-          <div className="flex items-center gap-2">
-            <Icon className="h-6 w-6 text-blue-600" />
-            <h1 className="text-2xl font-heading font-semibold text-zinc-950 tracking-tight">{config.title}</h1>
-          </div>
-          <p className="text-sm text-zinc-500 mt-1">
-            {selectedBusiness ? `${selectedBusiness.name} · a read-only copy from the POS` : 'All businesses · a read-only copy from the POS'}
-          </p>
+      <div className="flex flex-col gap-3">
+        <PosPageHeader icon={Icon} title={config.title} businessName={selectedBusiness?.name} onRefresh={fetchRecords} refreshing={loading}>
           {data?.refresh_job && data.refresh_job.status !== 'synced' && (
             <p className="mt-1 text-xs text-amber-700">
-              POS refresh: {data.refresh_job.status}
+              Refreshing from the POS: {statusWords(data.refresh_job.status)}
               {data.refresh_job.status === 'retrying' && data.refresh_job.run_after
-                ? `; next attempt ${new Date(data.refresh_job.run_after).toLocaleString()}` : ''}
+                ? `; next attempt ${new Date(data.refresh_job.run_after).toLocaleString('en-IN', { dateStyle: 'medium', timeStyle: 'short' })}` : ''}
             </p>
           )}
-          {data?.refresh_job?.status === 'synced' && data.refresh_job.finished_at && <p className="mt-1 text-xs text-zinc-500">Last confirmed POS refresh: {displayValue(data.refresh_job.finished_at, 'date')}</p>}
-        </div>
-        <div className="flex items-center gap-2">
-          <Button variant="outline" size="sm" onClick={fetchRecords} disabled={loading} className="gap-1.5">
-            <RefreshCw className={`h-3.5 w-3.5 ${loading ? 'animate-spin' : ''}`} />Refresh
-          </Button>
-          {!connected && <Button onClick={openCreate} className="gap-1.5 bg-blue-600 hover:bg-blue-700">
-            <Plus className="h-3.5 w-3.5" />New Record
-          </Button>}
-        </div>
+          {data?.refresh_job?.status === 'synced' && data.refresh_job.finished_at && <p className="mt-1 text-xs text-zinc-500">Last refreshed from the POS: {displayValue(data.refresh_job.finished_at, 'date')}</p>}
+        </PosPageHeader>
+        {!connected && <Button onClick={openCreate} className="gap-1.5 bg-blue-600 hover:bg-blue-700 self-start">
+          <Plus className="h-3.5 w-3.5" />New Record
+        </Button>}
       </div>
 
 
+      {switchedOff ? (
+        <div className="rounded-lg border border-zinc-200 bg-white p-6 sm:p-8 text-center space-y-3 shadow-sm" data-testid="module-off">
+          <p className="text-base font-medium text-zinc-900">{config.title} is not available for {selectedBusiness?.name || 'this restaurant'}</p>
+          <p className="text-sm text-zinc-600 max-w-md mx-auto">{loadError}</p>
+          {failure.code === 'MODULE_DISABLED'
+            ? <Button asChild className="bg-blue-600 hover:bg-blue-700"><Link to="/modules">Open Modules</Link></Button>
+            : <Button asChild className="bg-blue-600 hover:bg-blue-700"><Link to="/change-plan">Change the plan</Link></Button>}
+        </div>
+      ) : (<>
       <PosAdminSummary resource={resource} config={config} data={data} hasSnapshot={hasSnapshot} loading={loading} loadError={loadError}
         connected={connected} monetary={monetary} paymentReport={paymentReport} kitchenPerformance={kitchenPerformance}
         reportsSummary={reportsSummary} exportReport={exportReport} />
@@ -287,6 +292,7 @@ export default function POSAdminPage() {
       <PosAdminTable resource={resource} config={config} data={data} loading={loading} refreshPending={refreshPending} amountFormat={amountFormat}
         statuses={statuses} posOwned={posOwned} offset={offset} onPage={next => setPaging({ scope: filterScope, offset: next })}
         onEdit={openEdit} onDelete={deleteRecord} onStatusChange={updateStatus} />
+      </>)}
 
       <PosAdminRecordSheet open={sheetOpen} onOpenChange={open => { if (!open) detailVersion.current += 1; setSheetOpen(open); }}
         resource={resource} config={config} editing={editing} posOwned={posOwned} amountFormat={amountFormat} form={form} setForm={setForm}
