@@ -28,6 +28,8 @@ class Coll(BaseColl):
                     return False
                 if "$ne" in cond and value == cond["$ne"]:
                     return False
+                if "$nin" in cond and value in cond["$nin"]:
+                    return False
                 if "$gte" in cond and not (value is not None and value >= cond["$gte"]):
                     return False
             elif value != cond:

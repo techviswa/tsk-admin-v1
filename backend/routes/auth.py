@@ -398,7 +398,7 @@ async def forgot_password(req: ForgotPasswordRequest, request: Request):
     if await db.password_resets.count_documents({"ip": client_ip, "created_at": {"$gte": hour_ago}}) >= RESET_LIMIT_PER_IP_PER_HOUR:
         return FORGOT_REPLY
     user = await db.users.find_one({"email": email}, {"_id": 0, "id": 1, "name": 1, "email": 1, "status": 1})
-    if not user or user.get("status") == "disabled":
+    if not user or user.get("status", "active") != "active":  # switched off on either the Team or the Users screen
         await db.password_resets.insert_one({"id": str(ObjectId()), "user_id": None, "ip": client_ip, "created_at": now.isoformat(), "used_at": now.isoformat()})
         return FORGOT_REPLY
     if await db.password_resets.count_documents({"user_id": user["id"], "created_at": {"$gte": hour_ago}}) >= RESET_LIMIT_PER_EMAIL_PER_HOUR:
@@ -422,7 +422,7 @@ async def reset_password(req: ResetPasswordRequest, request: Request):
     if not record or not record.get("user_id") or record.get("expires_at", "") < now.isoformat():
         raise HTTPException(status_code=400, detail="This reset link has expired or was already used. Ask for a new one.")
     user = await db.users.find_one({"id": record["user_id"]}, {"_id": 0, "id": 1, "email": 1, "name": 1, "status": 1})
-    if not user or user.get("status") == "disabled":
+    if not user or user.get("status", "active") != "active":  # switched off on either the Team or the Users screen
         raise HTTPException(status_code=400, detail="This reset link has expired or was already used. Ask for a new one.")
     problem = password_problem(req.password, user["email"])
     if problem:

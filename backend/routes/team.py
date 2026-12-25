@@ -81,7 +81,7 @@ async def _send_invite(member: dict, inviter: dict) -> bool:
 
 
 async def _other_active_super_admins(exclude_id: str) -> int:
-    return await db.users.count_documents({"role": SUPER_ADMIN, "status": {"$ne": "disabled"}, "id": {"$ne": exclude_id}})
+    return await db.users.count_documents({"role": SUPER_ADMIN, "status": {"$nin": ["disabled", "inactive"]}, "id": {"$ne": exclude_id}})
 
 
 @team_router.get("")

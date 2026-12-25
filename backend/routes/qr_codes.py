@@ -1,11 +1,13 @@
 """QR codes for tables and menus. Mounted at /api/qr-codes."""
 
 import base64
+import os
 import qrcode
 import secrets
 from bson import ObjectId
 from datetime import datetime, timezone
 from fastapi import APIRouter, HTTPException, Query, Request
+from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import RedirectResponse
 from io import BytesIO
 from platform_rbac import is_platform_staff
@@ -15,12 +17,31 @@ from core.catalog import CORE_FEATURE_MODULES
 from core.database import db
 from core.entitlements import enforce_limit, require_business_module_enabled, require_module_for_business_scope
 from core.models import QRCodeCreate, QRCodeUpdate
-from core.security import get_current_user, validate_business_access
+from core.config import PRODUCTION_CONFIG_STATUS
+from core.security import get_current_user, require_business_management, require_platform_permission, validate_business_access
 
 qr_code_router = APIRouter(prefix="/qr-codes", tags=["qr-codes"])
 
 def public_api_base_url(request: Request) -> str:
-    return str(request.base_url).rstrip("/") + "/api"
+    """The address printed inside dynamic QR codes. It must be Taskoora's own domain, never the hosting
+    provider's: codes are printed and stuck on tables, and would all stop working if the hosting moved."""
+    configured = (os.environ.get("PUBLIC_API_BASE_URL") or "").strip().rstrip("/")
+    if not configured and PRODUCTION_CONFIG_STATUS.get("production"):
+        # The console's address also serves the API under /api.
+        configured = (os.environ.get("FRONTEND_URL") or "").split(",")[0].strip().rstrip("/")
+    return (configured or str(request.base_url).rstrip("/")) + "/api"
+
+
+async def require_qr_management(user: dict, business_id: str) -> None:
+    """Changing a QR code needs owner or manager authority in that business (or Taskoora staff). A person who
+    manages one restaurant but is only staff at another must not be able to repoint the other's codes."""
+    if is_platform_staff(user):
+        require_platform_permission(user, "businesses.write")  # read-only staff roles cannot change codes
+        await validate_business_access(user, business_id)
+        return
+    if not business_id:
+        raise HTTPException(status_code=403, detail="Insufficient permissions")
+    await require_business_management(user, business_id)
 
 def qr_code_payload(doc: dict, request: Request) -> str:
     if doc.get("type") == "dynamic":
@@ -101,20 +122,20 @@ async def list_qr_codes(
     if qr_restaurant_id:
         query["qr_restaurant_id"] = qr_restaurant_id
     rows = await db.qr_codes.find(query, {"_id": 0}).sort("created_at", -1).to_list(500)
-    return [qr_code_response(row, request) for row in rows]
+    # Drawing hundreds of code images takes seconds; in a worker thread it does not hold up other requests.
+    return await run_in_threadpool(lambda: [qr_code_response(row, request) for row in rows])
 
 @qr_code_router.post("")
 async def create_qr_code(data: QRCodeCreate, request: Request):
     user = await get_current_user(request)
-    if user["role"] not in ["platform_admin", "business_owner", "manager"]:
-        raise HTTPException(status_code=403, detail="Insufficient permissions")
+    await require_qr_management(user, data.business_id or "")
     qr_type = validate_qr_code_type(data.type)
     target_url = validate_target_url(data.target_url)
     status = validate_qr_status(data.status)
     await validate_qr_code_ownership(data.business_id or "", data.outlet_id or "")
     await validate_business_access(user, data.business_id)
     await require_business_module_enabled(data.business_id, CORE_FEATURE_MODULES["qr_codes"])
-    if data.business_id and user["role"] != "platform_admin":
+    if data.business_id and not is_platform_staff(user):
         await enforce_limit(data.business_id, "qr_codes.max", await db.qr_codes.count_documents({"business_id": data.business_id}))
     now_ts = datetime.now(timezone.utc).isoformat()
     doc = {
@@ -144,6 +165,8 @@ async def get_qr_code(code_id: str, request: Request):
     doc = await db.qr_codes.find_one({"id": code_id}, {"_id": 0})
     if not doc:
         raise HTTPException(status_code=404, detail="QR code not found")
+    if not doc.get("business_id") and not is_platform_staff(user):
+        raise HTTPException(status_code=404, detail="QR code not found")  # a code with no business is Taskoora's own
     await validate_business_access(user, doc.get("business_id"))
     await require_business_module_enabled(doc.get("business_id"), CORE_FEATURE_MODULES["qr_codes"])
     return qr_code_response(doc, request)
@@ -151,8 +174,6 @@ async def get_qr_code(code_id: str, request: Request):
 @qr_code_router.put("/{code_id}")
 async def update_qr_code(code_id: str, data: QRCodeUpdate, request: Request):
     user = await get_current_user(request)
-    if user["role"] not in ["platform_admin", "business_owner", "manager"]:
-        raise HTTPException(status_code=403, detail="Insufficient permissions")
     update_data = {k: v for k, v in data.model_dump().items() if v is not None}
     if "type" in update_data:
         update_data["type"] = validate_qr_code_type(update_data["type"])
@@ -165,8 +186,8 @@ async def update_qr_code(code_id: str, data: QRCodeUpdate, request: Request):
         raise HTTPException(status_code=404, detail="QR code not found")
     target_business_id = update_data.get("business_id", existing.get("business_id", ""))
     target_outlet_id = update_data.get("outlet_id", existing.get("outlet_id", ""))
-    await validate_business_access(user, existing.get("business_id"))
-    await validate_business_access(user, target_business_id)
+    await require_qr_management(user, existing.get("business_id") or "")
+    await require_qr_management(user, target_business_id or "")
     await validate_qr_code_ownership(target_business_id, target_outlet_id)
     await require_business_module_enabled(target_business_id, CORE_FEATURE_MODULES["qr_codes"])
     update_data["updated_at"] = datetime.now(timezone.utc).isoformat()
@@ -180,12 +201,10 @@ async def update_qr_code(code_id: str, data: QRCodeUpdate, request: Request):
 @qr_code_router.post("/{code_id}/regenerate")
 async def regenerate_qr_code(code_id: str, request: Request):
     user = await get_current_user(request)
-    if user["role"] not in ["platform_admin", "business_owner", "manager"]:
-        raise HTTPException(status_code=403, detail="Insufficient permissions")
     doc = await db.qr_codes.find_one({"id": code_id}, {"_id": 0})
     if not doc:
         raise HTTPException(status_code=404, detail="QR code not found")
-    await validate_business_access(user, doc.get("business_id"))
+    await require_qr_management(user, doc.get("business_id") or "")
     await require_business_module_enabled(doc.get("business_id"), CORE_FEATURE_MODULES["qr_codes"])
     if doc.get("type") != "dynamic":
         raise HTTPException(status_code=400, detail="Only dynamic QR links can be regenerated")
@@ -201,12 +220,10 @@ async def regenerate_qr_code(code_id: str, request: Request):
 @qr_code_router.delete("/{code_id}")
 async def delete_qr_code(code_id: str, request: Request):
     user = await get_current_user(request)
-    if user["role"] not in ["platform_admin", "business_owner", "manager"]:
-        raise HTTPException(status_code=403, detail="Insufficient permissions")
     doc = await db.qr_codes.find_one({"id": code_id}, {"_id": 0})
     if not doc:
         raise HTTPException(status_code=404, detail="QR code not found")
-    await validate_business_access(user, doc.get("business_id"))
+    await require_qr_management(user, doc.get("business_id") or "")
     await require_business_module_enabled(doc.get("business_id"), CORE_FEATURE_MODULES["qr_codes"])
     await db.qr_codes.delete_one({"id": code_id})
     await create_audit_log(doc.get("business_id") or None, user["id"], user["email"], "deleted", "qr_code", code_id)

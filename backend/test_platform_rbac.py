@@ -253,7 +253,8 @@ class PosLifecycleMappingTests(unittest.TestCase):
 
 class ProductionBootstrapTests(unittest.IsolatedAsyncioTestCase):
     def fake_db(self):
-        make = lambda: SimpleNamespace(insert_one=AsyncMock(), find_one=AsyncMock(return_value=None), update_one=AsyncMock())
+        make = lambda: SimpleNamespace(insert_one=AsyncMock(), find_one=AsyncMock(return_value=None), update_one=AsyncMock(),
+                                       count_documents=AsyncMock(return_value=0))
         return SimpleNamespace(users=make(), modules=make(), plans=make())
 
     async def test_production_refuses_default_admin_password_and_seeds_no_demo_data(self):
@@ -273,6 +274,16 @@ class ProductionBootstrapTests(unittest.IsolatedAsyncioTestCase):
         # Reference plans are added only if missing (upsert), so a new ADMIN_EMAIL never duplicates them.
         self.assertGreater(fake.plans.update_one.await_count, 0)
         fake.plans.insert_one.assert_not_awaited()
+
+    async def test_restart_never_recreates_an_administrator_when_one_exists(self):
+        # The bootstrap admin changed their email, so ADMIN_EMAIL no longer matches anyone.
+        fake = self.fake_db()
+        fake.users.count_documents = AsyncMock(return_value=1)
+        with patch.dict(os.environ, {"ADMIN_PASSWORD": "a-Strong-passphrase-42", "ADMIN_EMAIL": "root@taskoora.test"}), \
+             patch_shared("db", fake), patch_shared("PRODUCTION_CONFIG_STATUS", {"production": True}):
+            await server.seed_data()
+        fake.users.insert_one.assert_not_awaited()
+        self.assertEqual(fake.users.count_documents.await_args.args[0], {"role": "platform_admin"})
 
     async def test_existing_admin_password_is_not_reset_to_the_default(self):
         fake = self.fake_db()
