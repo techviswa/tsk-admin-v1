@@ -109,10 +109,20 @@ loses authority. Matching durable receipts remain confirmable after revocation,
 without repeating credential writes or invalidating newer sessions. Deploy the
 updated POS bridge before enabling these queued writes in the updated AdminCore.
 
-When rotating the shared bridge key, retain old privacy digest keys in
-`POS_PRIVACY_PREVIOUS_KEYS` on AdminCore for as long as their erasure markers are
+Erased customers' phone and email digests use their own secret,
+`PRIVACY_DIGEST_SECRET` (at least 32 characters, different from the bridge key).
+Set the same value on the POS and on AdminCore. Without it, both fall back to the
+bridge key. Once it is set, AdminCore keeps the bridge key as a previous digest
+secret automatically, because older markers were made with it. Each marker
+carries `digest_key_id`, so it is always checked with the secret that made it.
+
+When a digest secret is replaced, keep the old one in
+`PRIVACY_DIGEST_PREVIOUS_SECRETS` (comma-separated; the older
+`POS_PRIVACY_PREVIOUS_KEYS` is still read) for as long as its markers are
 retained. These values are secrets. Markers containing an unknown key identifier
-remain unfinished rather than being reported as successfully scrubbed.
+remain unfinished rather than being reported as successfully scrubbed. Erased
+customer rows stored under an older secret are found and moved to the current
+one on the next sync, so no duplicates appear.
 
 Use authenticated `/api/operations/health` with a platform audit permission to
 monitor queue failures, stale work and the POS contract. HTTP 503 requires

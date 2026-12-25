@@ -84,7 +84,7 @@ try {
   const owner = await usersService.createUser({ businessId, tenantId, payload: {
     name: 'Fixture Owner', email: 'owner@credential.test', role: 'Owner', password: 'fixture-owner-password',
   } });
-  const headers = { 'Content-Type': 'application/json', 'x-admincore-api-key': bridgeKey,
+  const headers = { 'Content-Type': 'application/json', 'x-api-key': bridgeKey,
     'x-business-id': businessId, 'x-tenant-id': tenantId, 'x-admincore-actor-mode': 'tenant',
     'x-admincore-actor-id': owner.id, 'x-admincore-owner-required': 'true' };
   const duplicate = await fetch(`${fixture.base_url}/api/admincore/staff`, {

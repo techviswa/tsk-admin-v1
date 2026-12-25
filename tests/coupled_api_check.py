@@ -199,7 +199,7 @@ def main():
             session.headers['Authorization'] = 'Bearer ' + token
         # Profile writes must survive a different process, synchronize both ways,
         # and reject stale edits without rewriting any financial/business policy.
-        bridge_headers = {'x-admincore-api-key': bridge_key}
+        bridge_headers = {'x-api-key': bridge_key}
         profile_url = pos_url + '/api/admincore/business-profile/' + business_id
         def pos_staff(email):
             staff_http = requests.Session()
@@ -281,7 +281,7 @@ def main():
         first_outlet = eventually(outlet_confirmed, 'actual outlet worker delivery')
         assert database.outlets.count_documents({'id': outlet_id}) == 1
         assert database.products.count_documents({'id': product_id}) == 1
-        headers = {'x-admincore-api-key': bridge_key, 'business_id': business_id, 'x-business-id': business_id, 'tenant_id': tenant_id, 'x-tenant-id': tenant_id}
+        headers = {'x-api-key': bridge_key, 'business_id': business_id, 'x-business-id': business_id, 'tenant_id': tenant_id, 'x-tenant-id': tenant_id}
         replay = session.post(admin_url + '/api/products', json=payload, timeout=10)
         assert replay.ok and replay.json()['id'] == product_id
         assert database.products.count_documents({'create_request_hash': first['create_request_hash']}) == 1
