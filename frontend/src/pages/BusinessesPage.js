@@ -234,7 +234,9 @@ export default function BusinessesPage() {
                       <DropdownMenuItem onClick={() => openOperation(biz, '/modules')}><Boxes className="h-3.5 w-3.5 mr-2" />Modules</DropdownMenuItem>
                       <DropdownMenuItem onClick={() => openOperation(biz, '/users')}><Shield className="h-3.5 w-3.5 mr-2" />Users</DropdownMenuItem>
                       <DropdownMenuItem onClick={() => openOperation(biz, '/settings')}><Settings className="h-3.5 w-3.5 mr-2" />Settings</DropdownMenuItem>
-                      <DropdownMenuItem onClick={() => openRetryProvision(biz)} disabled={retryingId === biz.id}><RefreshCw className="h-3.5 w-3.5 mr-2" />Retry POS Provision</DropdownMenuItem>
+                      {hasPlatformPermission(user, 'businesses.write') && (
+                        <DropdownMenuItem onClick={() => openRetryProvision(biz)} disabled={retryingId === biz.id}><RefreshCw className="h-3.5 w-3.5 mr-2" />Retry POS Provision</DropdownMenuItem>
+                      )}
                       <DropdownMenuItem onClick={() => openEdit(biz)}><Pencil className="h-3.5 w-3.5 mr-2" />Edit</DropdownMenuItem>
                       {canSuspend && <DropdownMenuItem onClick={() => handleStatusChange(biz)}><Shield className="h-3.5 w-3.5 mr-2" />{biz.status === 'suspended' ? 'Reactivate' : 'Suspend'}</DropdownMenuItem>}
                       {user?.role === 'platform_admin' && <DropdownMenuItem onClick={() => handleDelete(biz)} className="text-red-600 focus:text-red-600"><Trash2 className="h-3.5 w-3.5 mr-2" />Delete</DropdownMenuItem>}
