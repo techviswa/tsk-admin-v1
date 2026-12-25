@@ -73,7 +73,7 @@ export default function SystemHealthPage() {
               <div><p className="text-xs text-zinc-500">Overall</p><Status ok={health.healthy} okText="All systems healthy" /></div>
               <div><p className="text-xs text-zinc-500">POS connection</p><Status ok={health.bridge?.healthy} okText="Connected" badText={health.bridge?.configured ? 'Problem' : 'Not configured'} /></div>
               <div><p className="text-xs text-zinc-500">Database</p><Status ok={health.indexes?.healthy} /></div>
-              <p className="text-xs text-zinc-500 ml-auto">Checked {health.checked_at ? new Date(health.checked_at).toLocaleString() : '—'}</p>
+              <p className="text-xs text-zinc-500 ml-auto">Checked {health.checked_at ? new Date(health.checked_at).toLocaleString('en-IN', { dateStyle: 'medium', timeStyle: 'short' }) : '—'}</p>
             </CardContent>
           </Card>
 

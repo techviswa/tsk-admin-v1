@@ -183,7 +183,7 @@ export default function OutletsPage() {
                 <TableCell className="text-zinc-600 py-3 font-mono text-xs">{o.phone || 'Not provided'}</TableCell>
                 <TableCell className="py-3">
                   <Badge role="button" aria-disabled={blocked(o) || undefined} className={`text-xs cursor-pointer ${o.status === 'active' ? 'bg-emerald-100 text-emerald-700 border-emerald-200' : 'bg-zinc-100 text-zinc-600 border-zinc-200'}`} onClick={() => toggleStatus(o)}>
-                    {o.status}
+                    {o.status === 'active' ? 'Active' : o.status === 'inactive' ? 'Inactive' : o.status}
                   </Badge>
                 </TableCell>
                 <TableCell className="py-3">

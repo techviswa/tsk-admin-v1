@@ -10,6 +10,7 @@ import { Badge } from '@/components/ui/badge';
 import { Sheet, SheetContent, SheetHeader, SheetTitle } from '@/components/ui/sheet';
 import { Table, TableSkeletonRows, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
 import ChooseBusiness from '@/components/ChooseBusiness';
+import PosPageHeader from '@/components/pos-admin/PosPageHeader';
 
 const PAGE_SIZE = 50;
 
@@ -77,10 +78,8 @@ export default function POSOperationsPage() {
   const total = data?.pagination?.total ?? data?.summary?.total ?? 0;
   return (
     <div className="space-y-5" data-testid="pos-operations-page">
-      <div className="flex flex-wrap items-start justify-between gap-4">
-        <div><h1 className="text-2xl font-heading font-semibold text-zinc-950 tracking-tight">{config.title}</h1>{about && <p className="mt-1 text-sm text-zinc-700">{about}</p>}<p className="mt-1 text-xs text-zinc-500">{selectedBusiness.name} · A read-only copy from the POS. Make changes in the POS app.</p></div>
-        <Button variant="outline" onClick={refresh} disabled={loading || pending || selectedBusiness.pos_connection_state === 'setup_required'}>Refresh from POS</Button>
-      </div>
+      <PosPageHeader title={config.title} about={about} businessName={selectedBusiness.name} onRefresh={refresh}
+        refreshing={loading || pending} refreshDisabled={selectedBusiness.pos_connection_state === 'setup_required'} />
       {error && <p role="alert" className="rounded border border-red-200 bg-red-50 p-3 text-sm text-red-700">{error}</p>}
       {pending && <p role="status" className="rounded border border-blue-200 bg-blue-50 p-3 text-sm">Getting the latest from the POS… Showing the previous copy until it finishes.</p>}
       {data?.refresh_job?.status === 'failed' && <p role="alert" className="rounded border border-amber-200 bg-amber-50 p-3 text-sm">The last refresh from the POS did not finish, so this may be out of date. It is retried automatically; you can also press “Refresh from POS”.</p>}
@@ -95,7 +94,7 @@ export default function POSOperationsPage() {
           </TableBody>
         </Table>
       </div>
-      <div className="flex items-center justify-between gap-3 text-sm text-zinc-500"><span>{total ? `${offset + 1}–${offset + rows.length} of ${total}` : 'No records'}</span><div className="flex gap-2"><Button variant="outline" disabled={loading || !offset} onClick={() => setFilter({ scope, search, offset: Math.max(0, offset - PAGE_SIZE) })}>Previous</Button><Button variant="outline" disabled={loading || !data?.pagination?.has_more} onClick={() => setFilter({ scope, search, offset: offset + PAGE_SIZE })}>Next</Button></div></div>
+      {total > 0 && <div className="flex items-center justify-between gap-3 text-sm text-zinc-500"><span>{`${offset + 1}–${offset + rows.length} of ${total}`}</span><div className="flex gap-2"><Button variant="outline" disabled={loading || !offset} onClick={() => setFilter({ scope, search, offset: Math.max(0, offset - PAGE_SIZE) })}>Previous</Button><Button variant="outline" disabled={loading || !data?.pagination?.has_more} onClick={() => setFilter({ scope, search, offset: offset + PAGE_SIZE })}>Next</Button></div></div>}
       <Sheet open={Boolean(selected)} onOpenChange={open => { if (!open) setDetail(null); }}><SheetContent className="overflow-y-auto sm:max-w-xl"><SheetHeader><SheetTitle>{selected?.title || config.title}</SheetTitle></SheetHeader>{selected && <OperationalRecordDetails record={selected} config={config} />}</SheetContent></Sheet>
     </div>
   );

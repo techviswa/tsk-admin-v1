@@ -246,7 +246,7 @@ export default function BusinessControlPage() {
               <div className="flex flex-col items-start gap-1">
                 <p className="text-xs text-zinc-500">Status</p>
                 <SyncBadge control={control} />
-                {control.delivery?.status && <p className="text-xs text-zinc-500">Last delivery: {control.delivery.status}{control.delivery.updated_at ? `, ${new Date(control.delivery.updated_at).toLocaleString()}` : ''}</p>}
+                {control.delivery?.status && <p className="text-xs text-zinc-500">Last delivery: {control.delivery.status}{control.delivery.updated_at ? `, ${new Date(control.delivery.updated_at).toLocaleString('en-IN', { dateStyle: 'medium', timeStyle: 'short' })}` : ''}</p>}
               </div>
             </CardContent>
           </Card>
@@ -380,7 +380,7 @@ export default function BusinessControlPage() {
                         <TableCell className="text-sm">{catalog.find(a => a.id === grant.addon_id)?.name || grant.addon_code}</TableCell>
                         <TableCell className="text-sm">{grant.quantity}</TableCell>
                         <TableCell><Badge variant="outline" className="capitalize">{grant.status}</Badge></TableCell>
-                        <TableCell className="text-xs">{grant.created_at ? new Date(grant.created_at).toLocaleDateString() : '—'}</TableCell>
+                        <TableCell className="text-xs">{grant.created_at ? new Date(grant.created_at).toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric' }) : '—'}</TableCell>
                         {canWrite && (
                           <TableCell className="text-right">
                             {grant.status === 'active'

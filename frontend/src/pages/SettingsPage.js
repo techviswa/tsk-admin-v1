@@ -11,10 +11,17 @@ import { Switch } from '@/components/ui/switch';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { Building2, Settings, Save } from 'lucide-react';
 
-const TIMEZONE_OPTIONS = ['UTC', 'America/New_York', 'America/Chicago', 'America/Los_Angeles', 'Europe/London', 'Europe/Berlin', 'Asia/Tokyo', 'Asia/Dubai', 'Asia/Kolkata'];
-const CURRENCY_OPTIONS = ['USD', 'EUR', 'GBP', 'JPY', 'AED', 'INR', 'CAD', 'AUD'];
-const LANGUAGE_OPTIONS = ['en', 'es', 'fr', 'de', 'ar', 'ja', 'zh', 'hi'];
-const DATE_FORMAT_OPTIONS = ['MM/DD/YYYY', 'DD/MM/YYYY', 'YYYY-MM-DD'];
+const TIMEZONE_OPTIONS = ['Asia/Kolkata', 'Asia/Dubai', 'UTC', 'Europe/London', 'America/New_York'];
+const CURRENCY_OPTIONS = ['INR', 'AED', 'USD', 'EUR', 'GBP'];
+const LANGUAGE_OPTIONS = ['en', 'hi'];
+const DATE_FORMAT_OPTIONS = ['DD/MM/YYYY', 'YYYY-MM-DD', 'MM/DD/YYYY'];
+const OPTION_WORDS = {
+  'Asia/Kolkata': 'India (IST)', 'Asia/Dubai': 'Dubai (GST +4)', UTC: 'UTC', 'Europe/London': 'London', 'America/New_York': 'New York',
+  INR: '₹ Indian rupee', AED: 'AED UAE dirham', USD: '$ US dollar', EUR: '€ Euro', GBP: '£ British pound',
+  en: 'English', hi: 'Hindi',
+  'DD/MM/YYYY': '25/12/2026 (day first)', 'YYYY-MM-DD': '2026-12-25', 'MM/DD/YYYY': '12/25/2026 (month first)',
+};
+const DEFAULTS = { timezone: 'Asia/Kolkata', currency: 'INR', language: 'en', date_format: 'DD/MM/YYYY' };
 
 export default function SettingsPage() {
   const { selectedBusiness } = useBusiness();
@@ -75,9 +82,9 @@ export default function SettingsPage() {
   }
 
   const renderSelect = (key, options) => (
-    <Select value={getValue(key)} onValueChange={v => setValue(key, v)}>
+    <Select value={getValue(key) || DEFAULTS[key] || ''} onValueChange={v => setValue(key, v)}>
       <SelectTrigger data-testid={`setting-${key}`}><SelectValue /></SelectTrigger>
-      <SelectContent>{options.map(o => <SelectItem key={o} value={o}>{o}</SelectItem>)}</SelectContent>
+      <SelectContent>{[...new Set([...(getValue(key) ? [getValue(key)] : []), ...options])].map(o => <SelectItem key={o} value={o}>{OPTION_WORDS[o] || o}</SelectItem>)}</SelectContent>
     </Select>
   );
 

@@ -98,7 +98,12 @@ export default function PosAdminTable({ resource, config, data, loading, refresh
         </Table>
       </div>
 
-      <div className="flex flex-wrap justify-between items-center gap-3 text-sm text-zinc-500"><span>{data.records.length ? `${offset + 1}–${offset + data.records.length}` : '0'} of {data.pagination?.total ?? data.summary?.total ?? 0} records</span><div className="flex gap-2"><Button variant="outline" disabled={loading || offset === 0} onClick={() => onPage(Math.max(0, offset - 50))}>Previous</Button><Button variant="outline" disabled={loading || !data.pagination?.has_more} onClick={() => onPage(offset + 50)}>Next</Button></div></div>
+      {data.records.length > 0 && (
+        <div className="flex flex-wrap justify-between items-center gap-3 text-sm text-zinc-500">
+          <span>{`${offset + 1}–${offset + data.records.length}`} of {data.pagination?.total ?? data.summary?.total ?? data.records.length}</span>
+          {(offset > 0 || data.pagination?.has_more) && <div className="flex gap-2"><Button variant="outline" disabled={loading || offset === 0} onClick={() => onPage(Math.max(0, offset - 50))}>Previous</Button><Button variant="outline" disabled={loading || !data.pagination?.has_more} onClick={() => onPage(offset + 50)}>Next</Button></div>}
+        </div>
+      )}
     </>
   );
 }

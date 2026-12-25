@@ -264,7 +264,7 @@ export default function UsersPage() {
                     {statusInBusiness(u) === 'active' ? 'Active' : statusInBusiness(u) === 'inactive' ? 'Inactive' : statusInBusiness(u)}
                   </Badge>
                   {u.pos_update_status && u.pos_update_status !== 'synced' && (
-                    <div className="mt-1 max-w-sm text-xs text-amber-700" title={u.pos_update_error || (u.pos_update_retry_at ? `Next attempt: ${new Date(u.pos_update_retry_at).toLocaleString()}` : undefined)}>
+                    <div className="mt-1 max-w-sm text-xs text-amber-700" title={u.pos_update_error || (u.pos_update_retry_at ? `Next attempt: ${new Date(u.pos_update_retry_at).toLocaleString('en-IN', { dateStyle: 'medium', timeStyle: 'short' })}` : undefined)}>
                       {profileUpdateMessage(u)}
                     </div>
                   )}

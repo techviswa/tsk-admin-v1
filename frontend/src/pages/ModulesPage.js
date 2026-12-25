@@ -89,7 +89,7 @@ const CATEGORY_COLORS = {
 };
 
 const CATEGORY_LABELS = {
-  saas: 'SaaS Control',
+  saas: 'Admin panel',
   pos: 'POS Operations',
   operations: 'Operations',
   finance: 'Finance',
@@ -170,10 +170,10 @@ export default function ModulesPage() {
         </div>
       ) : (
         <div className="space-y-6">
-          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-            <Card><CardContent className="p-4"><p className="text-xs uppercase tracking-widest text-zinc-400 font-semibold">Total Modules</p><p className="text-2xl font-semibold text-zinc-950 mt-1">{modules.length}</p></CardContent></Card>
-            <Card><CardContent className="p-4"><p className="text-xs uppercase tracking-widest text-zinc-400 font-semibold">Enabled</p><p className="text-2xl font-semibold text-zinc-950 mt-1">{enabledCount}</p></CardContent></Card>
-            <Card><CardContent className="p-4"><p className="text-xs uppercase tracking-widest text-zinc-400 font-semibold">Core</p><p className="text-2xl font-semibold text-zinc-950 mt-1">{coreCount}</p></CardContent></Card>
+          <div className="grid grid-cols-3 gap-2 sm:gap-3">
+            <Card><CardContent className="p-4"><p className="text-xs uppercase tracking-wide text-zinc-500 font-semibold">Modules</p><p className="text-2xl font-semibold text-zinc-950 mt-1">{modules.length}</p></CardContent></Card>
+            <Card><CardContent className="p-4"><p className="text-xs uppercase tracking-wide text-zinc-500 font-semibold">On</p><p className="text-2xl font-semibold text-zinc-950 mt-1">{enabledCount}</p></CardContent></Card>
+            <Card><CardContent className="p-4"><p className="text-xs uppercase tracking-wide text-zinc-500 font-semibold">Always on</p><p className="text-2xl font-semibold text-zinc-950 mt-1">{coreCount}</p></CardContent></Card>
           </div>
 
           <div className="relative max-w-xl">

@@ -3,6 +3,8 @@
 // components/pos-admin/.
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
+import PosPageHeader from '@/components/pos-admin/PosPageHeader';
+import { statusWords } from '@/components/pos-admin/PosAdminFilters';
 import { useBusiness } from '@/components/layout/DashboardLayout';
 import api, { formatApiError } from '@/lib/api';
 import { displayValue } from '@/lib/posOperations';
@@ -14,7 +16,7 @@ import PosAdminTable from '@/components/pos-admin/PosAdminTable';
 import PosAdminRecordSheet from '@/components/pos-admin/PosAdminRecordSheet';
 import { toast } from 'sonner';
 import { Button } from '@/components/ui/button';
-import { Plus, RefreshCw } from 'lucide-react';
+import { Plus } from 'lucide-react';
 
 export default function POSAdminPage() {
   const { resource = 'sales-orders' } = useParams();
@@ -253,32 +255,20 @@ export default function POSAdminPage() {
 
   return (
     <div className="space-y-6" data-testid={`pos-admin-${resource}`}>
-      <div className="flex flex-col gap-4 lg:flex-row lg:items-end lg:justify-between">
-        <div>
-          <div className="flex items-center gap-2">
-            <Icon className="h-6 w-6 text-blue-600" />
-            <h1 className="text-2xl font-heading font-semibold text-zinc-950 tracking-tight">{config.title}</h1>
-          </div>
-          <p className="text-sm text-zinc-500 mt-1">
-            {selectedBusiness ? `${selectedBusiness.name} · a read-only copy from the POS` : 'All restaurants · a read-only copy from the POS'}
-          </p>
+      <div className="flex flex-col gap-3">
+        <PosPageHeader icon={Icon} title={config.title} businessName={selectedBusiness?.name} onRefresh={fetchRecords} refreshing={loading}>
           {data?.refresh_job && data.refresh_job.status !== 'synced' && (
             <p className="mt-1 text-xs text-amber-700">
-              POS refresh: {data.refresh_job.status}
+              Refreshing from the POS: {statusWords(data.refresh_job.status)}
               {data.refresh_job.status === 'retrying' && data.refresh_job.run_after
-                ? `; next attempt ${new Date(data.refresh_job.run_after).toLocaleString()}` : ''}
+                ? `; next attempt ${new Date(data.refresh_job.run_after).toLocaleString('en-IN', { dateStyle: 'medium', timeStyle: 'short' })}` : ''}
             </p>
           )}
-          {data?.refresh_job?.status === 'synced' && data.refresh_job.finished_at && <p className="mt-1 text-xs text-zinc-500">Last confirmed POS refresh: {displayValue(data.refresh_job.finished_at, 'date')}</p>}
-        </div>
-        <div className="flex items-center gap-2">
-          <Button variant="outline" size="sm" onClick={fetchRecords} disabled={loading} className="gap-1.5">
-            <RefreshCw className={`h-3.5 w-3.5 ${loading ? 'animate-spin' : ''}`} />Refresh
-          </Button>
-          {!connected && <Button onClick={openCreate} className="gap-1.5 bg-blue-600 hover:bg-blue-700">
-            <Plus className="h-3.5 w-3.5" />New Record
-          </Button>}
-        </div>
+          {data?.refresh_job?.status === 'synced' && data.refresh_job.finished_at && <p className="mt-1 text-xs text-zinc-500">Last refreshed from the POS: {displayValue(data.refresh_job.finished_at, 'date')}</p>}
+        </PosPageHeader>
+        {!connected && <Button onClick={openCreate} className="gap-1.5 bg-blue-600 hover:bg-blue-700 self-start">
+          <Plus className="h-3.5 w-3.5" />New Record
+        </Button>}
       </div>
 
 

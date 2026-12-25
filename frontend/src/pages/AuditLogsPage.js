@@ -1,3 +1,4 @@
+import { readableText } from '@/lib/posOperations';
 import { useState, useEffect, useCallback } from 'react';
 import { useBusiness } from '@/components/layout/DashboardLayout';
 import { useAuth } from '@/contexts/AuthContext';
@@ -102,10 +103,10 @@ export default function AuditLogsPage() {
               <TableRow><TableCell colSpan={5} className="text-center py-12 text-zinc-400">Nothing recorded yet</TableCell></TableRow>
             ) : logs.map(log => (
               <TableRow key={log.id} className="hover:bg-zinc-50/50">
-                <TableCell className="text-xs text-zinc-500 py-3 whitespace-nowrap font-mono">{new Date(log.created_at).toLocaleString('en-IN', { day: 'numeric', month: 'short', year: 'numeric', hour: 'numeric', minute: '2-digit' })}</TableCell>
+                <TableCell className="text-xs text-zinc-500 py-3 whitespace-nowrap">{new Date(log.created_at).toLocaleString('en-IN', { day: 'numeric', month: 'short', year: 'numeric', hour: 'numeric', minute: '2-digit' })}</TableCell>
                 <TableCell className="text-sm text-zinc-700 py-3">{!log.user_email || log.user_email === 'system@taskoora' ? 'Taskoora (automatic)' : log.user_email}</TableCell>
-                <TableCell className="py-3"><Badge className={`text-xs ${ACTION_COLORS[log.action] || 'bg-zinc-100 text-zinc-600'}`}>{actionLabel(log.action)}</Badge></TableCell>
-                <TableCell className="py-3"><Badge variant="outline" className="text-xs">{entityLabel(log.entity_type)}</Badge></TableCell>
+                <TableCell className="py-3"><Badge className={`text-xs ${ACTION_COLORS[log.action] || 'bg-zinc-100 text-zinc-600'}`}>{log.action === 'toggled' && log.details && 'enabled' in log.details ? (log.details.enabled ? 'Switched on' : 'Switched off') : actionLabel(log.action)}</Badge></TableCell>
+                <TableCell className="py-3"><Badge variant="outline" className="text-xs">{entityLabel(log.entity_type)}{log.entity_type === 'module' && log.entity_id ? `: ${readableText(log.entity_id)}` : ''}</Badge></TableCell>
                 <TableCell className="text-xs text-zinc-500 py-3 max-w-[320px]">
                   {log.details && Object.keys(log.details).length > 0 ? <div className="space-y-0.5">{describeChanges(log.details).map((line, i) => <p key={i} className="text-zinc-700 break-words">{line}</p>)}<details><summary className="cursor-pointer text-zinc-400">Technical details</summary><pre className="mt-2 max-h-48 overflow-auto whitespace-pre-wrap break-words">{JSON.stringify(log.details, null, 2)}</pre></details></div> : '—'}
                 </TableCell>
@@ -118,8 +119,8 @@ export default function AuditLogsPage() {
           <div className="flex items-center justify-between px-4 py-3 border-t border-zinc-200">
             <span className="text-xs text-zinc-500">Page {page + 1} of {totalPages} ({total} changes)</span>
             <div className="flex items-center gap-1">
-              <Button variant="outline" size="sm" onClick={() => setPage(p => Math.max(0, p - 1))} disabled={page === 0} className="h-7 w-7 p-0" data-testid="audit-prev-btn"><ChevronLeft className="h-4 w-4" /></Button>
-              <Button variant="outline" size="sm" onClick={() => setPage(p => p + 1)} disabled={page >= totalPages - 1} className="h-7 w-7 p-0" data-testid="audit-next-btn"><ChevronRight className="h-4 w-4" /></Button>
+              <Button variant="outline" size="sm" onClick={() => setPage(p => Math.max(0, p - 1))} disabled={page === 0} className="h-9 w-9 p-0" data-testid="audit-prev-btn"><ChevronLeft className="h-4 w-4" /></Button>
+              <Button variant="outline" size="sm" onClick={() => setPage(p => p + 1)} disabled={page >= totalPages - 1} className="h-9 w-9 p-0" data-testid="audit-next-btn"><ChevronRight className="h-4 w-4" /></Button>
             </div>
           </div>
         )}

@@ -77,7 +77,7 @@ test('a queued status change remains visibly unconfirmed and cannot be submitted
   expect(toast.info).toHaveBeenCalled();
   expect(toast.success).not.toHaveBeenCalled();
   expect(element.textContent).toContain('Waiting for POS');
-  expect(element.querySelector('[role="button"]').textContent).toBe('active');
+  expect(element.querySelector('[role="button"]').textContent).toBe('Active');
   await act(async () => element.querySelector('[role="button"]').click());
   expect(api.put).toHaveBeenCalledTimes(1);
 });

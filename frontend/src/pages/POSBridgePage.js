@@ -48,7 +48,7 @@ function formatSyncTime(value) {
   if (!value) return '-';
   const date = new Date(value);
   if (Number.isNaN(date.getTime())) return '-';
-  return date.toLocaleString();
+  return date.toLocaleString('en-IN', { dateStyle: 'medium', timeStyle: 'short' });
 }
 
 function errorText(error) {
@@ -214,7 +214,7 @@ export default function POSBridgePage() {
             The admin panel keeps a copy of every POS area and refreshes it automatically. Check here that everything is up to date.
           </p>
         </div>
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
           <Button variant="outline" size="sm" onClick={() => load()} disabled={loading} className="gap-1.5">
             <RefreshCw className={`h-3.5 w-3.5 ${loading ? 'animate-spin' : ''}`} />Reload
           </Button>

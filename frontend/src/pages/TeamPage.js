@@ -92,7 +92,7 @@ export default function TeamPage() {
                 return (
                   <TableRow key={m.id} data-testid={`member-${m.id}`}>
                     <TableCell><p className="font-medium text-zinc-900">{m.name}{self && <span className="text-zinc-400 font-normal"> (you)</span>}</p><p className="text-xs text-zinc-500">{m.email}</p></TableCell>
-                    <TableCell><p className="text-sm">{m.role_label}</p><p className="text-xs text-zinc-500">{ROLE_HELP[m.role]}</p></TableCell>
+                    <TableCell><p className="text-sm">{m.role_label}</p><p className="hidden sm:block text-xs text-zinc-500">{ROLE_HELP[m.role]}</p></TableCell>
                     <TableCell><StatusBadge member={m} /></TableCell>
                     <TableCell className="text-sm">{m.mfa_enabled ? 'On' : <span className="text-amber-700">Off</span>}</TableCell>
                     <TableCell>

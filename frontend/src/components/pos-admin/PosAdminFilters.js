@@ -1,13 +1,14 @@
 // Search, status, business, outlet and date filters for the POS records table.
 // On phones only the search box shows; the rest open with "Filters" so records stay in view.
 import { useState } from 'react';
+import { readableText } from '@/lib/posOperations';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent } from '@/components/ui/card';
 import { Input } from '@/components/ui/input';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { SlidersHorizontal } from 'lucide-react';
 
-export const statusWords = (status) => String(status || '').replace(/_/g, ' ').replace(/^./, c => c.toUpperCase());
+export const statusWords = (status) => readableText(String(status || '')).replace(/^./, c => c.toUpperCase());
 
 function Field({ label, children }) {
   return <label className="block space-y-1"><span className="block text-xs font-medium text-zinc-500">{label}</span>{children}</label>;

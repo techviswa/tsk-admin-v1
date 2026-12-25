@@ -193,11 +193,11 @@ export default function BusinessesPage() {
                 </TableCell>
                 <TableCell className="text-zinc-600 capitalize py-3">{biz.type}</TableCell>
                 <TableCell className="py-3"><Badge variant="outline" className="text-xs">{planLabel(biz.plan)}</Badge></TableCell>
-                <TableCell className="py-3"><Badge className={`text-xs ${statusColor(biz.operational_ready === false ? 'pending' : biz.status)}`}>{biz.operational_ready === false && biz.status === 'active' ? 'Not ready' : biz.status}</Badge></TableCell>
+                <TableCell className="py-3"><Badge className={`text-xs ${statusColor(biz.operational_ready === false ? 'pending' : biz.status)}`}>{biz.operational_ready === false && biz.status === 'active' ? 'Not ready' : ({ active: 'Active', suspended: 'Suspended', inactive: 'Inactive' }[biz.status] || biz.status)}</Badge></TableCell>
                 <TableCell className="py-3">
                   <div className="space-y-1">
                     <Badge className={`text-xs ${posStatusColor(biz.pos_connection_state === 'setup_required' ? 'pending' : biz.pos_provisioning_status || (biz.pos_synced ? 'synced' : 'not_configured'))}`}>
-                      {biz.pos_connection_state === 'setup_required' ? 'Connection needs review' : biz.pos_provisioning_status || (biz.pos_synced ? 'connected' : 'not configured')}
+                      {biz.pos_connection_state === 'setup_required' ? 'Connection needs review' : ({ completed: 'Connected', synced: 'Connected', pending: 'Setting up', running: 'Setting up', failed: 'Setup failed' }[biz.pos_provisioning_status] || (biz.pos_synced ? 'Connected' : 'Not connected'))}
                     </Badge>
                     {biz.pos_provisioning_step && (
                       <p className="text-xs text-zinc-600">
@@ -211,7 +211,7 @@ export default function BusinessesPage() {
                     )}
                   </div>
                 </TableCell>
-                <TableCell className="text-zinc-500 text-xs py-3">{new Date(biz.created_at).toLocaleDateString()}</TableCell>
+                <TableCell className="text-zinc-500 text-xs py-3">{new Date(biz.created_at).toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric' })}</TableCell>
                 <TableCell className="py-3">
                   <div className="flex flex-wrap items-center gap-1.5">
                     <Button variant="outline" size="sm" className="h-8 gap-1.5 border-zinc-200" onClick={() => openOperation(biz, '/')}>

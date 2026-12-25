@@ -177,13 +177,13 @@ export default function PlansPage() {
                   {Number(plan.pricing?.monthly) > 0 ? (
                     <>
                       <span className="text-2xl font-bold text-zinc-900 font-heading">{formatRupees(plan.pricing.monthly)}</span>
-                      <span className="text-xs text-zinc-400">/mo</span>
+                      <span className="text-xs text-zinc-500"> a month</span>
                       {plan.pricing?.yearly > 0 && (
-                        <span className="text-xs text-zinc-400 ml-2">({formatRupees(plan.pricing.yearly)}/yr)</span>
+                        <span className="text-xs text-zinc-400 ml-2">({formatRupees(plan.pricing.yearly)} a year)</span>
                       )}
                     </>
                   ) : plan.slug === 'free' ? (
-                    <span className="text-2xl font-bold text-zinc-900 font-heading">Free</span>
+                    <span className="text-2xl font-bold text-zinc-900 font-heading">₹0</span>
                   ) : (
                     <span className="text-sm font-medium text-amber-700" title="Set a price to sell this plan online through Razorpay">No price set: assign by hand</span>
                   )}

@@ -174,11 +174,11 @@ export default function ProductsPage() {
                   </div>
                 </TableCell>
                 <TableCell className="text-zinc-600 py-3">{product.category || '-'}</TableCell>
-                <TableCell className="text-zinc-600 py-3">{Number(product.price || 0).toFixed(2)}</TableCell>
+                <TableCell className="text-zinc-600 py-3">{new Intl.NumberFormat('en-IN', { style: 'currency', currency: 'INR' }).format(Number(product.price || 0))}</TableCell>
                 <TableCell className="text-zinc-600 py-3">{product.stock ?? 0}</TableCell>
                 <TableCell className="py-3">
                   <Badge aria-disabled={product.pos_sync_pending || selectedBusiness.pos_connection_state === 'setup_required' || undefined} className={`text-xs cursor-pointer ${product.active === false ? 'bg-zinc-100 text-zinc-600 border-zinc-200' : 'bg-emerald-100 text-emerald-700 border-emerald-200'}`} onClick={() => { if (!product.pos_sync_pending) toggleActive(product); }}>
-                    {product.pos_sync_pending ? (product.pos_command_status === 'needs_reconciliation' ? 'Mapping review needed' : product.pos_command_status === 'failed' ? 'POS update failed' : 'POS update pending') : product.active === false ? 'inactive' : 'active'}
+                    {product.pos_sync_pending ? (product.pos_command_status === 'needs_reconciliation' ? 'Mapping review needed' : product.pos_command_status === 'failed' ? 'POS update failed' : 'POS update pending') : product.active === false ? 'Hidden' : 'On sale'}
                   </Badge>
                   {product.pos_sync_error && <p className="mt-1 max-w-xs text-xs text-red-600">{product.pos_sync_error.message}</p>}
                   {product.pos_command_status === 'failed' && <Button variant="outline" size="sm" onClick={async () => { try { await api.post(`/products/${product.id}/retry-pos`); toast.info('Retry queued'); fetchProducts(); } catch (error) { toast.error(formatApiError(error)); } }}>Retry POS update</Button>}

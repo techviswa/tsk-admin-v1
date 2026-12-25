@@ -253,7 +253,7 @@ export default function DashboardPage() {
       {error && (
         <div className="rounded-lg border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700" role="alert">
           Overview could not refresh: {error}
-          {refreshedAt && <span> Showing the last confirmed overview from {new Date(refreshedAt).toLocaleString()}.</span>}
+          {refreshedAt && <span> Showing the last confirmed overview from {new Date(refreshedAt).toLocaleString('en-IN', { dateStyle: 'medium', timeStyle: 'short' })}.</span>}
           <button className="ml-3 underline" onClick={() => setReload(value => value + 1)}>Retry overview</button>
         </div>
       )}

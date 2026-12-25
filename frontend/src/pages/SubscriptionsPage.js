@@ -216,7 +216,7 @@ export default function SubscriptionsPage() {
                   <Badge className={`text-xs ${STATUS_COLORS[entitlements.subscription?.status] || ''}`}>{subscriptionStatusLabel(entitlements.subscription?.status)}</Badge>
                   <span className="text-xs text-zinc-500">{entitlements.plan?.name} plan</span>
                   {entitlements.subscription?.trial_end && (
-                    <span className="text-xs text-zinc-400 flex items-center gap-1"><CalendarDays className="h-3 w-3" />Trial ends {new Date(entitlements.subscription.trial_end).toLocaleDateString()}</span>
+                    <span className="text-xs text-zinc-400 flex items-center gap-1"><CalendarDays className="h-3 w-3" />Trial ends {new Date(entitlements.subscription.trial_end).toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric' })}</span>
                   )}
                 </div>
               </div>

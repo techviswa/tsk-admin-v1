@@ -30,11 +30,11 @@ const SAAS_ICONS = {
 const SUMMARY_CARDS = [
   { key: 'businesses', label: 'Businesses', icon: Building2, color: 'text-blue-600 bg-blue-50' },
   { key: 'users', label: 'Users', icon: Users, color: 'text-amber-600 bg-amber-50' },
-  { key: 'active_subscriptions', label: 'Active Subscriptions', icon: Receipt, color: 'text-emerald-600 bg-emerald-50' },
-  { key: 'monthly_recurring_revenue', label: 'MRR', icon: CreditCard, color: 'text-violet-600 bg-violet-50', money: true },
-  { key: 'saas_modules', label: 'SaaS Controls', icon: Blocks, color: 'text-sky-600 bg-sky-50' },
-  { key: 'pos_modules', label: 'POS Controls', icon: Store, color: 'text-rose-600 bg-rose-50' },
-  { key: 'pos_records', label: 'POS Records', icon: Activity, color: 'text-teal-600 bg-teal-50' },
+  { key: 'active_subscriptions', label: 'Paying', icon: Receipt, color: 'text-emerald-600 bg-emerald-50' },
+  { key: 'monthly_recurring_revenue', label: 'Monthly revenue', icon: CreditCard, color: 'text-violet-600 bg-violet-50', money: true },
+  { key: 'saas_modules', label: 'Admin areas', icon: Blocks, color: 'text-sky-600 bg-sky-50' },
+  { key: 'pos_modules', label: 'POS areas', icon: Store, color: 'text-rose-600 bg-rose-50' },
+  { key: 'pos_records', label: 'POS records', icon: Activity, color: 'text-teal-600 bg-teal-50' },
 ];
 
 function money(value) {
@@ -121,15 +121,15 @@ export default function ControlCenterPage() {
       <div className="grid grid-cols-2 xl:grid-cols-4 gap-3 sm:gap-4">
         {SUMMARY_CARDS.map(({ key, label, icon: Icon, color, money: isMoney }) => (
           <Card key={key} className="shadow-sm border-zinc-200">
-            <CardContent className="p-5">
-              <div className="flex items-center justify-between gap-4">
+            <CardContent className="p-4 sm:p-5">
+              <div className="flex items-center justify-between gap-3">
                 <div className="min-w-0">
-                  <p className="text-xs font-semibold uppercase tracking-widest text-zinc-400">{label}</p>
+                  <p className="text-xs font-semibold text-zinc-500">{label}</p>
                   <p className="text-2xl font-semibold text-zinc-900 mt-1 font-heading truncate">
                     {isMoney ? money(data?.summary?.[key]) : data?.summary?.[key] ?? 0}
                   </p>
                 </div>
-                <div className={`h-10 w-10 rounded-lg flex items-center justify-center shrink-0 ${color}`}>
+                <div className={`hidden sm:flex h-10 w-10 rounded-lg items-center justify-center shrink-0 ${color}`}>
                   <Icon className="h-5 w-5" />
                 </div>
               </div>
@@ -180,7 +180,7 @@ export default function ControlCenterPage() {
                     <p className="text-zinc-900 truncate">{actionLabel(log.action)}{log.entity_type ? ` · ${String(log.entity_type).replace(/_/g, ' ')}` : ''}</p>
                     <p className="text-xs text-zinc-400 truncate">{log.user_email || 'System'}</p>
                   </div>
-                  <span className="text-xs text-zinc-400 whitespace-nowrap">{log.created_at ? new Date(log.created_at).toLocaleString() : '-'}</span>
+                  <span className="text-xs text-zinc-400 whitespace-nowrap">{log.created_at ? new Date(log.created_at).toLocaleString('en-IN', { dateStyle: 'medium', timeStyle: 'short' }) : '-'}</span>
                 </div>
               ))}
             </div>
