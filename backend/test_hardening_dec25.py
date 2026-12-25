@@ -226,3 +226,17 @@ class PosRequestPacingTests(unittest.TestCase):
         gaps = [later - earlier for earlier, later in zip(sorted(started), sorted(started)[1:])]
         self.assertTrue(all(gap >= 0.045 for gap in gaps), gaps)  # still paced...
         self.assertLess(total, 0.9)  # ...but not one after another (that would take 1.2 s or more)
+
+
+class PaymentReportTests(unittest.IsolatedAsyncioTestCase):
+    async def test_a_payment_with_no_method_recorded_does_not_break_the_report(self):
+        import pos_projection
+        from bson.decimal128 import Decimal128
+        # What MongoDB returns when a payment has none of the method fields: the key is simply absent.
+        facet = [{"methods": [{"_id": {"currency": "INR"}, "amount": Decimal128("120.50")},
+                              {"_id": {"method": "upi", "currency": "INR"}, "amount": Decimal128("300")}],
+                  "refunds": [{"_id": "none", "count": 2}]}]
+        collection = SimpleNamespace(aggregate=lambda pipeline: SimpleNamespace(to_list=AsyncMock(return_value=facet)))
+        groups = await pos_projection.payment_groups(collection, {})
+        self.assertEqual([row["method"] for row in groups["by_method"]], ["unspecified", "upi"])
+        self.assertEqual(groups["by_refund"], [{"refund_status": "none", "count": 2}])

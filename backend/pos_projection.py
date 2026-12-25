@@ -71,7 +71,9 @@ async def payment_groups(collection, query):
         "refunds": [{"$group": {"_id": {"$ifNull": ["$metadata.refund_status", {"$ifNull": ["$refund_status", "none"]}]}, "count": {"$sum": 1}}}],
     }}]).to_list(1)
     data = rows[0] if rows else {}
-    return {"by_method": [{"method": row["_id"]["method"] or "unspecified", "currency": row["_id"]["currency"], "amount": money(row["amount"])} for row in data.get("methods", [])],
+    # A payment with no method recorded anywhere has no "method" key at all in its group (MongoDB leaves a
+    # missing field out), so it is read with .get: one such payment must not break the whole report.
+    return {"by_method": [{"method": row["_id"].get("method") or "unspecified", "currency": row["_id"].get("currency") or "unspecified", "amount": money(row["amount"])} for row in data.get("methods", [])],
             "by_refund": [{"refund_status": row["_id"], "count": row["count"]} for row in data.get("refunds", [])]}
 
 

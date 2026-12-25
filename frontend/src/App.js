@@ -149,6 +149,7 @@ function App() {
           <Route path="*" element={<Navigate to="/" replace />} />
         </Routes>
         </Suspense>
+        </AppErrorBoundary>
       </BrowserRouter>
       <Toaster position="top-right" richColors />
     </AuthProvider>

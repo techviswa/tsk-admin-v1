@@ -112,4 +112,7 @@ class PosProfileUpdates:
                          "synced", "user", user_id, {"pos_update_operation": event["operation_id"],
                          "operation": event.get("operation", "update"),
                          "delivery_actor_id": event.get('delivery_actor_id', event['actor_id'])})
+        # The job is done: password hashes must not stay behind in the job record (it is kept as history).
+        await self.jobs.update_one({"_id": user_id, "event.operation_id": event["operation_id"]},
+                                   {"$unset": {"event.password": "", "event.changes.password_hash": "", "event.baseline.password_hash": ""}})
         return {"status": "success", "user_id": user_id}

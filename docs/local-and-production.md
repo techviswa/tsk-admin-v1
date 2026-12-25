@@ -116,6 +116,20 @@ bridge key. Once it is set, AdminCore keeps the bridge key as a previous digest
 secret automatically, because older markers were made with it. Each marker
 carries `digest_key_id`, so it is always checked with the secret that made it.
 
+## Security settings added on 2026-12-25
+
+All are optional; the defaults are the intended production behaviour.
+
+- `AUTH_REQUESTS_PER_MINUTE_PER_SOURCE` (default 30) and `AUTH_REQUESTS_PER_MINUTE_PER_NETWORK` (default 240):
+  ceilings on sign-in, forgot-password, reset and two-step requests. The first counts by the visitor address the
+  website reports; the second by the address our hosting adds, which a caller cannot forge.
+- `PUBLIC_API_BASE_URL`: the address printed inside dynamic QR codes. In production it defaults to `FRONTEND_URL`
+  (https://admin.taskoora.com), never the hosting provider's address, so printed codes survive a hosting move.
+- `API_DOCS_ENABLED=true`: shows `/docs`, `/redoc` and `/openapi.json` in production. Off by default there.
+- A daily clean-up removes sync history older than 30 days, finished change jobs older than 7 days and
+  password-reset records older than 8 days (`backend/housekeeping.py`). Business data, payments and the activity
+  log are never touched.
+
 When a digest secret is replaced, keep the old one in
 `PRIVACY_DIGEST_PREVIOUS_SECRETS` (comma-separated; the older
 `POS_PRIVACY_PREVIOUS_KEYS` is still read) for as long as its markers are
