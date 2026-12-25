@@ -784,8 +784,10 @@ async def list_businesses(request: Request):
 @business_router.post("")
 async def create_business(data: BusinessCreate, request: Request):
     user = await get_current_user(request)
-    if user["role"] != "business_owner" and not has_platform_permission(user, "businesses.write"):
-        raise HTTPException(status_code=403, detail="Insufficient permissions")
+    # Restaurants are onboarded by Taskoora staff. A restaurant's own owner or staff must not be able to
+    # create restaurants (and with them new owner accounts for any email address).
+    if not has_platform_permission(user, "businesses.write"):
+        raise HTTPException(status_code=403, detail="Only the Taskoora team can add restaurants")
     # With no subscription, business.plan is what decides entitlements, so it is a commercial grant:
     # only staff who may manage subscriptions can start a business on anything but the default plan.
     if data.plan != "starter" and not has_platform_permission(user, "subscriptions.write"):
