@@ -88,11 +88,11 @@ export default function AuditLogsPage() {
         <Table>
           <TableHeader>
             <TableRow className="bg-zinc-50 hover:bg-zinc-50">
-              <TableHead className="text-[11px] font-semibold uppercase tracking-widest text-zinc-500">When</TableHead>
-              <TableHead className="text-[11px] font-semibold uppercase tracking-widest text-zinc-500">Who</TableHead>
-              <TableHead className="text-[11px] font-semibold uppercase tracking-widest text-zinc-500">What</TableHead>
-              <TableHead className="text-[11px] font-semibold uppercase tracking-widest text-zinc-500">On</TableHead>
-              <TableHead className="text-[11px] font-semibold uppercase tracking-widest text-zinc-500">Changes</TableHead>
+              <TableHead className="text-xs font-semibold uppercase tracking-widest text-zinc-500">When</TableHead>
+              <TableHead className="text-xs font-semibold uppercase tracking-widest text-zinc-500">Who</TableHead>
+              <TableHead className="text-xs font-semibold uppercase tracking-widest text-zinc-500">What</TableHead>
+              <TableHead className="text-xs font-semibold uppercase tracking-widest text-zinc-500">On</TableHead>
+              <TableHead className="text-xs font-semibold uppercase tracking-widest text-zinc-500">Changes</TableHead>
             </TableRow>
           </TableHeader>
           <TableBody>
@@ -104,8 +104,8 @@ export default function AuditLogsPage() {
               <TableRow key={log.id} className="hover:bg-zinc-50/50">
                 <TableCell className="text-xs text-zinc-500 py-3 whitespace-nowrap font-mono">{new Date(log.created_at).toLocaleString('en-IN', { day: 'numeric', month: 'short', year: 'numeric', hour: 'numeric', minute: '2-digit' })}</TableCell>
                 <TableCell className="text-sm text-zinc-700 py-3">{!log.user_email || log.user_email === 'system@taskoora' ? 'Taskoora (automatic)' : log.user_email}</TableCell>
-                <TableCell className="py-3"><Badge className={`text-[11px] ${ACTION_COLORS[log.action] || 'bg-zinc-100 text-zinc-600'}`}>{actionLabel(log.action)}</Badge></TableCell>
-                <TableCell className="py-3"><Badge variant="outline" className="text-[11px]">{entityLabel(log.entity_type)}</Badge></TableCell>
+                <TableCell className="py-3"><Badge className={`text-xs ${ACTION_COLORS[log.action] || 'bg-zinc-100 text-zinc-600'}`}>{actionLabel(log.action)}</Badge></TableCell>
+                <TableCell className="py-3"><Badge variant="outline" className="text-xs">{entityLabel(log.entity_type)}</Badge></TableCell>
                 <TableCell className="text-xs text-zinc-500 py-3 max-w-[320px]">
                   {log.details && Object.keys(log.details).length > 0 ? <div className="space-y-0.5">{describeChanges(log.details).map((line, i) => <p key={i} className="text-zinc-700 break-words">{line}</p>)}<details><summary className="cursor-pointer text-zinc-400">Technical details</summary><pre className="mt-2 max-h-48 overflow-auto whitespace-pre-wrap break-words">{JSON.stringify(log.details, null, 2)}</pre></details></div> : '—'}
                 </TableCell>

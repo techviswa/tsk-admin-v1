@@ -159,7 +159,7 @@ export const RESOURCE_CONFIG = {
   'role-permissions': {
     title: 'Role Permissions Matrix',
     icon: ShieldCheck,
-    primary: 'Role / Policy',
+    primary: 'Role',
     category: 'Module',
     owner: 'Role Owner',
     contact: 'Permission Key',

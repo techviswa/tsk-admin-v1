@@ -27,7 +27,9 @@ const ROLE_COLORS = {
   platform_security: 'bg-rose-50 text-rose-700 border-rose-100',
   platform_auditor: 'bg-sky-50 text-sky-700 border-sky-100',
 };
-const roleLabel = (role) => PLATFORM_ROLE_LABELS[role] || String(role || '').replace(/_/g, ' ');
+const ROLE_WORDS = { business_owner: 'Owner', manager: 'Manager', staff: 'Staff', support_admin: 'Support' };
+const roleLabel = (role) => PLATFORM_ROLE_LABELS[role] || ROLE_WORDS[role] || String(role || '').replace(/_/g, ' ').replace(/^./, c => c.toUpperCase());
+const STATUS_WORDS = { active: 'Active (can sign in)', inactive: 'Inactive (cannot sign in)' };
 const STATUS_COLORS = {
   active: 'bg-emerald-100 text-emerald-700 border-emerald-200',
   inactive: 'bg-zinc-100 text-zinc-600 border-zinc-200',
@@ -50,6 +52,8 @@ export default function UsersPage() {
   const [editing, setEditing] = useState(null);
   const [form, setForm] = useState({ name: '', email: '', password: '', role: 'staff', status: 'active', business_ids: [] });
   const [showPassword, setShowPassword] = useState(false);
+  const [changePassword, setChangePassword] = useState(false);
+  const [confirmPassword, setConfirmPassword] = useState('');
   const [saving, setSaving] = useState(false);
   const submissionInFlight = useRef(false);
   const previousUpdateStatuses = useRef(new Map());
@@ -98,13 +102,13 @@ export default function UsersPage() {
   const openCreate = () => {
     setEditing(null);
     setForm({ name: '', email: '', password: '', role: 'staff', status: 'active', business_ids: selectedBusiness ? [selectedBusiness.id] : [] });
-    setShowPassword(false);
+    setShowPassword(false); setChangePassword(true); setConfirmPassword('');
     setSheetOpen(true);
   };
   const openEdit = (u) => {
     setEditing(u);
     setForm({ name: u.name, email: u.email, password: '', role: u.role, status: u.status || 'active', business_ids: u.business_ids || [] });
-    setShowPassword(false);
+    setShowPassword(false); setChangePassword(false); setConfirmPassword('');
     setSheetOpen(true);
   };
 
@@ -124,13 +128,14 @@ export default function UsersPage() {
   const handleSubmit = async (e) => {
     e.preventDefault();
     if (!selectedBusiness || submissionInFlight.current || editBlocked) return;
+    if (changePassword && form.password !== confirmPassword) { toast.error('The two passwords do not match'); return; }
     submissionInFlight.current = true;
     setSaving(true);
     try {
       const scopedBusinessIds = selectedBusiness ? (editing?.business_ids || [selectedBusiness.id]) : form.business_ids;
       if (editing) {
         const updateData = { name: form.name, email: form.email, role: form.role, status: form.status, business_ids: scopedBusinessIds };
-        if (form.password) updateData.password = form.password;
+        if (changePassword && form.password) updateData.password = form.password;
         const { data } = await api.put(`/users/${editing.id}`, updateData);
         setUsers(current => current.map(user => user.id === editing.id ? { ...user, ...data } : user));
         if (data.pos_update_status === 'pending') toast.info('Update queued. Credentials change after POS synchronization completes.');
@@ -225,10 +230,10 @@ export default function UsersPage() {
         <Table>
           <TableHeader>
             <TableRow className="bg-zinc-50 hover:bg-zinc-50">
-              <TableHead className="text-[11px] font-semibold uppercase tracking-widest text-zinc-500">Name</TableHead>
-              <TableHead className="text-[11px] font-semibold uppercase tracking-widest text-zinc-500">Email</TableHead>
-              <TableHead className="text-[11px] font-semibold uppercase tracking-widest text-zinc-500">Role</TableHead>
-              <TableHead className="text-[11px] font-semibold uppercase tracking-widest text-zinc-500">Status</TableHead>
+              <TableHead className="text-xs font-semibold uppercase tracking-widest text-zinc-500">Name</TableHead>
+              <TableHead className="text-xs font-semibold uppercase tracking-widest text-zinc-500">Email</TableHead>
+              <TableHead className="text-xs font-semibold uppercase tracking-widest text-zinc-500">Role</TableHead>
+              <TableHead className="text-xs font-semibold uppercase tracking-widest text-zinc-500">Status</TableHead>
               <TableHead className="w-10" />
             </TableRow>
           </TableHeader>
@@ -242,21 +247,21 @@ export default function UsersPage() {
                 <TableCell className="font-medium text-zinc-900 py-3">
                   <div className="flex items-center gap-2.5">
                     <div className="w-7 h-7 rounded-full bg-blue-600 flex items-center justify-center shrink-0">
-                      <span className="text-[10px] font-semibold text-white">{u.name?.[0]?.toUpperCase()}</span>
+                      <span className="text-xs font-semibold text-white">{u.name?.[0]?.toUpperCase()}</span>
                     </div>
                     {u.name}
                     {u.can_manage_account === false && <p className="text-xs font-normal text-zinc-500">Account changes require authority across all assigned businesses.</p>}
                   </div>
                 </TableCell>
-                <TableCell className="text-zinc-600 py-3 text-xs font-mono">{u.email}</TableCell>
+                <TableCell className="text-zinc-600 py-3 text-sm break-all">{u.email}</TableCell>
                 <TableCell className="py-3">
-                  <Badge className={`text-[11px] ${ROLE_COLORS[roleInBusiness(u)] || 'bg-zinc-100 text-zinc-600'}`}>
+                  <Badge className={`text-xs ${ROLE_COLORS[roleInBusiness(u)] || 'bg-zinc-100 text-zinc-600'}`}>
                     {roleLabel(roleInBusiness(u))}
                   </Badge>
                 </TableCell>
                 <TableCell className="py-3">
-                  <Badge className={`text-[11px] ${STATUS_COLORS[statusInBusiness(u)] || STATUS_COLORS.inactive}`}>
-                    {statusInBusiness(u)}
+                  <Badge className={`text-xs ${STATUS_COLORS[statusInBusiness(u)] || STATUS_COLORS.inactive}`}>
+                    {statusInBusiness(u) === 'active' ? 'Active' : statusInBusiness(u) === 'inactive' ? 'Inactive' : statusInBusiness(u)}
                   </Badge>
                   {u.pos_update_status && u.pos_update_status !== 'synced' && (
                     <div className="mt-1 max-w-sm text-xs text-amber-700" title={u.pos_update_error || (u.pos_update_retry_at ? `Next attempt: ${new Date(u.pos_update_retry_at).toLocaleString()}` : undefined)}>
@@ -267,7 +272,7 @@ export default function UsersPage() {
                 <TableCell className="py-3">
                   {u.id !== currentUser?.id && u.can_manage_account !== false && (
                     <DropdownMenu>
-                      <DropdownMenuTrigger asChild><Button variant="ghost" size="icon" className="h-7 w-7"><MoreHorizontal className="h-4 w-4" /></Button></DropdownMenuTrigger>
+                      <DropdownMenuTrigger asChild><Button variant="ghost" size="icon" className="h-9 w-9"><MoreHorizontal className="h-4 w-4" /></Button></DropdownMenuTrigger>
                       <DropdownMenuContent align="end" className="w-36">
                         <DropdownMenuItem onClick={() => openEdit(u)}><Pencil className="h-3.5 w-3.5 mr-2" />Edit</DropdownMenuItem>
                         <DropdownMenuItem disabled={['pending', 'running', 'retrying'].includes(u.pos_update_status)} onClick={() => handleSyncToPOS(u)}><RefreshCw className="h-3.5 w-3.5 mr-2" />{u.pos_update_status === 'failed' ? 'Retry failed update' : 'Sync to POS'}</DropdownMenuItem>
@@ -285,7 +290,7 @@ export default function UsersPage() {
 
       <Sheet open={sheetOpen} onOpenChange={setSheetOpen}>
         <SheetContent className="sm:max-w-md">
-          <SheetHeader><SheetTitle className="font-heading">{editing ? 'Edit User' : 'New User'}</SheetTitle></SheetHeader>
+          <SheetHeader><SheetTitle className="font-heading">{editing ? `Edit ${editing.name || 'user'}` : 'Add a team member'}</SheetTitle></SheetHeader>
           <form onSubmit={handleSubmit} className="space-y-5 mt-6">
             {(editBlocked || editingUser?.pos_update_status === 'rejected') && (
               <div role="status" className="rounded-md bg-amber-50 p-3 text-sm text-amber-900">
@@ -299,18 +304,37 @@ export default function UsersPage() {
                 This account references {missingBusinessIds.length} deleted businesses. Saving as a platform admin removes obsolete assignments. Existing POS links require repair before saving.
               </p>
             )}
-            <div className="space-y-2"><Label>Full Name</Label><Input value={form.name} onChange={e => setForm({...form, name: e.target.value})} required data-testid="user-name-input" /></div>
-            <div className="space-y-2"><Label>Email</Label><Input type="email" value={form.email} onChange={e => setForm({...form, email: e.target.value})} required data-testid="user-email-input" /></div>
-            <div className="space-y-2">
-              <Label>{editing ? 'Reset Password' : 'Password'}</Label>
-              <div className="relative">
-                <Input type={showPassword ? 'text' : 'password'} value={form.password} onChange={e => setForm({...form, password: e.target.value})} required={!editing} placeholder={editing ? 'Enter a new password only if changing it' : ''} data-testid="user-password-input" className="pr-10" />
-                <Button type="button" variant="ghost" size="icon" className="absolute right-1 top-1 h-8 w-8 text-zinc-500 hover:text-zinc-900" onClick={() => setShowPassword(value => !value)} aria-label={showPassword ? 'Hide password' : 'Show password'}>
-                  {showPassword ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
-                </Button>
+            <div className="space-y-2"><Label htmlFor="user-name">Full name</Label><Input id="user-name" autoComplete="off" value={form.name} onChange={e => setForm({...form, name: e.target.value})} required data-testid="user-name-input" /></div>
+            <div className="space-y-2"><Label htmlFor="user-email">Email (used to sign in to the POS)</Label><Input id="user-email" type="email" autoComplete="off" value={form.email} onChange={e => setForm({...form, email: e.target.value})} required data-testid="user-email-input" /></div>
+            {editing && !changePassword ? (
+              <div className="space-y-2" data-testid="password-locked">
+                <Label>Password</Label>
+                <div className="flex items-center justify-between gap-3 rounded-md border border-zinc-200 bg-zinc-50 px-3 py-2">
+                  <span className="text-sm text-zinc-600">Not changed. Saving keeps the current password.</span>
+                  <Button type="button" variant="outline" size="sm" onClick={() => { setChangePassword(true); setForm(current => ({ ...current, password: '' })); setConfirmPassword(''); }} data-testid="change-password-btn">Change password</Button>
+                </div>
               </div>
-              {editing && <p className="text-xs text-zinc-500">Current passwords are encrypted and cannot be viewed. Set a new password here if needed.</p>}
-            </div>
+            ) : (
+              <div className="space-y-3 rounded-md border border-zinc-200 p-3">
+                <div className="space-y-2">
+                  <Label htmlFor="user-new-password">{editing ? 'New password' : 'Password'}</Label>
+                  <div className="relative">
+                    {/* autoComplete="new-password" stops Chrome from filling in a saved password by itself. */}
+                    <Input id="user-new-password" name="taskoora-new-password" type={showPassword ? 'text' : 'password'} autoComplete="new-password" minLength={8} value={form.password} onChange={e => setForm({...form, password: e.target.value})} required data-testid="user-password-input" className="pr-10" />
+                    <Button type="button" variant="ghost" size="icon" className="absolute right-1 top-1 h-8 w-8 text-zinc-500 hover:text-zinc-900" onClick={() => setShowPassword(value => !value)} aria-label={showPassword ? 'Hide password' : 'Show password'}>
+                      {showPassword ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
+                    </Button>
+                  </div>
+                </div>
+                <div className="space-y-2">
+                  <Label htmlFor="user-confirm-password">Type it again</Label>
+                  <Input id="user-confirm-password" name="taskoora-confirm-password" type={showPassword ? 'text' : 'password'} autoComplete="new-password" minLength={8} value={confirmPassword} onChange={e => setConfirmPassword(e.target.value)} required data-testid="user-password-confirm" />
+                  {confirmPassword && form.password !== confirmPassword && <p className="text-xs text-red-600">The two passwords do not match.</p>}
+                </div>
+                <p className="text-xs text-zinc-500">At least 8 characters. {editing ? 'The POS sign-in changes too; you will see when the POS confirms it.' : 'They use this to sign in to the POS.'}</p>
+                {editing && <Button type="button" variant="ghost" size="sm" onClick={() => { setChangePassword(false); setForm(current => ({ ...current, password: '' })); setConfirmPassword(''); }}>Keep the current password</Button>}
+              </div>
+            )}
             <div className="space-y-2">
               <Label>Role</Label>
               <Select value={form.role} onValueChange={v => setForm({...form, role: v})}>
@@ -324,7 +348,7 @@ export default function UsersPage() {
                 <Label>Status</Label>
                 <Select value={form.status} onValueChange={v => setForm({...form, status: v})}>
                   <SelectTrigger data-testid="user-status-select"><SelectValue /></SelectTrigger>
-                  <SelectContent>{STATUSES.map(s => <SelectItem key={s} value={s}>{s}</SelectItem>)}</SelectContent>
+                  <SelectContent>{STATUSES.map(s => <SelectItem key={s} value={s}>{STATUS_WORDS[s] || s}</SelectItem>)}</SelectContent>
                 </Select>
               </div>
             )}

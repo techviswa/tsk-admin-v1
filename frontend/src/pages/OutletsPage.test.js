@@ -24,7 +24,7 @@ afterEach(async () => { await act(async () => root.unmount()); });
 test.each([null, undefined])('opening Outlets without a selected business (%s) does not dereference an empty snapshot', async selectedBusiness => {
   context = { selectedBusiness };
   await act(async () => root.render(<OutletsPage />));
-  expect(element.textContent).toContain('Choose a business');
+  expect(element.textContent).toContain('Choose a restaurant');
   expect(api.get).not.toHaveBeenCalled();
   api.get.mockResolvedValue(reply('Selected outlet'));
   context = { selectedBusiness: { id: 'a', name: 'Business A' } };
@@ -32,7 +32,7 @@ test.each([null, undefined])('opening Outlets without a selected business (%s) d
   expect(element.textContent).toContain('Selected outlet');
   context = { selectedBusiness: null };
   await act(async () => root.render(<OutletsPage />));
-  expect(element.textContent).toContain('Choose a business');
+  expect(element.textContent).toContain('Choose a restaurant');
   expect(element.textContent).not.toContain('Selected outlet');
 });
 
@@ -43,7 +43,7 @@ test('clearing business selection while an outlet request is pending ignores its
   context = { selectedBusiness: null };
   await act(async () => root.render(<OutletsPage />));
   await act(async () => finish(reply('Previous private outlet')));
-  expect(element.textContent).toContain('Choose a business');
+  expect(element.textContent).toContain('Choose a restaurant');
   expect(element.textContent).not.toContain('Previous private outlet');
 });
 

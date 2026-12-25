@@ -83,9 +83,11 @@ function SyncBadge({ control }) {
 
 export default function BusinessControlPage() {
   const { user } = useAuth();
-  const { businesses, selectedBusiness } = useBusiness();
+  const { businesses, selectedBusiness, selectBusiness } = useBusiness();
   const canWrite = hasPlatformPermission(user, 'entitlements.write');
-  const [businessId, setBusinessId] = useState(selectedBusiness?.id || '');
+  const [businessId, setLocalBusinessId] = useState(selectedBusiness?.id || '');
+  // The page and the picker at the top always show the same restaurant.
+  const setBusinessId = (id) => { setLocalBusinessId(id); const match = businesses.find(b => b.id === id); if (match && match.id !== selectedBusiness?.id) selectBusiness(match); };
   const [control, setControl] = useState(null);
   const [overrides, setOverrides] = useState({ entitlement_overrides: [], limit_overrides: [] });
   const [catalog, setCatalog] = useState([]);
@@ -97,7 +99,7 @@ export default function BusinessControlPage() {
   const [switches, setSwitches] = useState(null);
   const requestId = useRef(0);
 
-  useEffect(() => { if (!businessId && selectedBusiness?.id) setBusinessId(selectedBusiness.id); }, [selectedBusiness, businessId]);
+  useEffect(() => { if (selectedBusiness?.id) setLocalBusinessId(selectedBusiness.id); }, [selectedBusiness?.id]);
 
   const load = useCallback(async () => {
     if (!businessId) return;
@@ -228,7 +230,7 @@ export default function BusinessControlPage() {
           <Card className="shadow-sm">
             <CardContent className="p-5 grid gap-4 md:grid-cols-4">
               <div>
-                <p className="text-xs text-zinc-500">Plan in AdminCore</p>
+                <p className="text-xs text-zinc-500">Plan here</p>
                 <p className="text-sm font-medium text-zinc-900">{control.plan?.name || 'No plan'}</p>
                 <p className="text-xs text-zinc-500">Subscription: {control.subscription?.status || 'none'}</p>
               </div>
@@ -253,7 +255,7 @@ export default function BusinessControlPage() {
             <CardContent className="p-5">
               <h2 className="text-sm font-semibold text-zinc-900 font-heading mb-3 flex items-center gap-2"><SlidersHorizontal className="h-4 w-4" />POS features</h2>
               <Table>
-                <TableHeader><TableRow><TableHead>Feature</TableHead><TableHead>AdminCore grants</TableHead><TableHead>POS has it</TableHead><TableHead>Override</TableHead>{canWrite && <TableHead className="text-right">Change</TableHead>}</TableRow></TableHeader>
+                <TableHeader><TableRow><TableHead>Feature</TableHead><TableHead>Plan gives</TableHead><TableHead>POS has it</TableHead><TableHead>Override</TableHead>{canWrite && <TableHead className="text-right">Change</TableHead>}</TableRow></TableHeader>
                 <TableBody>
                   {control.feature_catalog.map(({ key, admin_codes: codes }) => {
                     const rows = overriddenFeature(codes);
@@ -289,7 +291,7 @@ export default function BusinessControlPage() {
               {!switches ? <p className="text-sm text-zinc-500">Loading…</p> : !switches.available ? (
                 <p className="text-sm text-amber-800 bg-amber-50 border border-amber-200 rounded-md px-3 py-2" data-testid="pos-switches-unavailable">
                   {switches.code === 'POS_FEATURE_CONTROL_UNSUPPORTED'
-                    ? 'Not available yet: the POS needs its Phase 1 update before AdminCore can change these switches.'
+                    ? 'Not available yet: this POS version cannot take switch changes from here.'
                     : `The POS did not provide its switches: ${switches.reason || 'unknown error'}`}
                 </p>
               ) : (
@@ -338,7 +340,7 @@ export default function BusinessControlPage() {
             <CardContent className="p-5">
               <h2 className="text-sm font-semibold text-zinc-900 font-heading mb-3">Limits and usage</h2>
               <Table>
-                <TableHeader><TableRow><TableHead>Limit</TableHead><TableHead>AdminCore grants</TableHead><TableHead>POS enforces</TableHead><TableHead>Used</TableHead>{canWrite && <TableHead className="text-right">Override</TableHead>}</TableRow></TableHeader>
+                <TableHeader><TableRow><TableHead>Limit</TableHead><TableHead>Plan gives</TableHead><TableHead>POS enforces</TableHead><TableHead>Used</TableHead>{canWrite && <TableHead className="text-right">Override</TableHead>}</TableRow></TableHeader>
                 <TableBody>
                   {control.limit_catalog.map(({ key, admin_code: code }) => {
                     const override = limitOverrideFor(code);

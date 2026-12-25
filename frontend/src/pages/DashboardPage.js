@@ -1,3 +1,4 @@
+import { planLabel } from '@/lib/wording';
 import { useState, useEffect } from 'react';
 import { Link } from 'react-router-dom';
 import { useBusiness } from '@/components/layout/DashboardLayout';
@@ -47,7 +48,9 @@ export const formatStatValue = (value, config) => {
   const number = Number(value);
   if (config.currency) {
     try {
-      return new Intl.NumberFormat('en-IN', { ...(config.currencyCode && config.currencyCode !== 'unspecified' ? { style: 'currency', currency: config.currencyCode } : {}), minimumFractionDigits: 2, maximumFractionDigits: 2 }).format(number);
+      // Taskoora restaurants bill in rupees: a missing currency means INR.
+      const code = config.currencyCode && config.currencyCode !== 'unspecified' ? config.currencyCode : 'INR';
+      return new Intl.NumberFormat('en-IN', { style: 'currency', currency: code, minimumFractionDigits: number % 1 ? 2 : 0, maximumFractionDigits: 2 }).format(number);
     } catch {
       return new Intl.NumberFormat('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 }).format(number);
     }
@@ -63,14 +66,14 @@ const greeting = () => {
 function StatCard({ config, value, footer }) {
   const { label, icon: Icon, color, link } = config;
   const body = (
-    <CardContent className="p-5">
+    <CardContent className="p-4 sm:p-5">
       <div className="flex items-start justify-between gap-3">
         <div className="min-w-0">
           <p className="text-xs font-medium text-zinc-500">{label}</p>
-          <p className="text-2xl sm:text-3xl font-semibold text-zinc-900 mt-1 font-heading truncate">{value}</p>
+          <p className="text-xl sm:text-2xl lg:text-3xl font-semibold text-zinc-900 mt-1 font-heading break-words">{value}</p>
           {footer}
         </div>
-        <div className={`w-10 h-10 rounded-lg flex items-center justify-center shrink-0 ${color}`}><Icon className="h-5 w-5" /></div>
+        <div className={`hidden sm:flex w-10 h-10 rounded-lg items-center justify-center shrink-0 ${color}`}><Icon className="h-5 w-5" /></div>
       </div>
     </CardContent>
   );
@@ -260,12 +263,12 @@ export default function DashboardPage() {
         <h1 className="text-3xl tracking-tight font-semibold text-zinc-950 font-heading">{selectedBusiness ? selectedBusiness.name : 'Platform Overview'}</h1>
         <p className="text-sm text-zinc-500">
           {selectedBusiness
-            ? `${selectedBusiness.plan ? `${selectedBusiness.plan.charAt(0).toUpperCase()}${selectedBusiness.plan.slice(1)} plan` : 'No plan'} · ${selectedBusiness.pos_connection_state === 'setup_required' ? 'POS connection needs review' : selectedBusiness.pos_external_id ? 'Connected to the POS' : 'Not connected to a POS'}`
+            ? `${selectedBusiness.plan ? `${planLabel(selectedBusiness.plan)} plan` : 'No plan'} · ${selectedBusiness.pos_connection_state === 'setup_required' ? 'POS connection needs review' : selectedBusiness.pos_external_id ? 'Connected to the POS' : 'Not connected to a POS'}`
             : 'Everything happening across Taskoora today'}
         </p>
       </div>
 
-      <div className={`grid grid-cols-1 sm:grid-cols-2 ${selectedBusiness ? 'lg:grid-cols-4' : 'lg:grid-cols-4'} gap-4`}>
+      <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4">
         {statConfig.map(config => (
           <StatCard key={config.key} config={config}
             value={formatStatValue(stats[config.key], { ...config, currencyCode })}
@@ -319,7 +322,7 @@ export default function DashboardPage() {
       <Card className="shadow-sm border-zinc-200">
         <CardHeader className="px-6 py-4 border-b border-zinc-100 flex flex-row items-center justify-between space-y-0">
           <CardTitle className="text-base font-medium text-zinc-900 flex items-center gap-2"><Activity className="h-4 w-4 text-zinc-500" />Recent activity</CardTitle>
-          <Link to="/audit-logs" className="text-xs text-blue-600 hover:underline">See all</Link>
+          <Link to="/audit-logs" className="inline-flex min-h-[36px] items-center px-2 text-sm text-blue-600 hover:underline">See all</Link>
         </CardHeader>
         <CardContent className="p-0">
           {stats.recent_activity?.length > 0 ? (

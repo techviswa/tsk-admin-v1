@@ -12,13 +12,19 @@ import { ScrollArea } from '@/components/ui/scroll-area';
 import { ChevronDown, ChevronRight, LogOut, Menu, Search, Shield } from 'lucide-react';
 import { CommandDialog, CommandEmpty, CommandGroup, CommandInput, CommandItem, CommandList } from '@/components/ui/command';
 import { NAV_GROUPS, ALL_NAV_ITEMS, groupForPath, matchesSearch } from '@/lib/navigation';
-import Brand from '@/components/Brand';
+import Brand, { BrandMark } from '@/components/Brand';
+import { planLabel } from '@/lib/wording';
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { enabledModuleSet, isModuleEnabled as hasModule } from '@/lib/moduleAccess';
 
 const OPEN_GROUPS_KEY = 'admincore.navGroups';
 const BusinessContext = createContext(null);
 export function useBusiness() { return useContext(BusinessContext); }
+
+// Fields that change what a page shows or allows. Sync timestamps are left out on purpose.
+const BUSINESS_KEY_FIELDS = ['id', 'name', 'type', 'status', 'plan', 'owner_id', 'pos_external_id', 'pos_tenant_id', 'pos_synced', 'pos_provisioning_status', 'fulfillment_modes'];
+export const businessKey = (business) => JSON.stringify(BUSINESS_KEY_FIELDS.map(field => business?.[field] ?? null));
+export const sameBusinessList = (a, b) => Array.isArray(a) && Array.isArray(b) && a.length === b.length && a.every((item, index) => businessKey(item) === businessKey(b[index]));
 
 export default function DashboardLayout() {
   const { user, logout } = useAuth();
@@ -34,16 +40,21 @@ export default function DashboardLayout() {
   const [mobileOpen, setMobileOpen] = useState(false);
   const moduleSet = enabledModuleSet(businessModules);
 
+  const lastBusinessFetch = useRef(0);
   const fetchBusinesses = useCallback(async () => {
+    lastBusinessFetch.current = Date.now();
     try {
       const { data } = await api.get('/businesses');
-      setBusinesses(data);
+      setBusinesses(current => (sameBusinessList(current, data) ? current : data));
       setBusinessesLoaded(true);
       setSelectedBusiness(current => {
-        if (!current) return null;
-        const refreshed = data.find(business => business.id === current.id);
-        if (!refreshed) localStorage.removeItem('selectedBusinessId');
-        return refreshed && JSON.stringify(refreshed) === JSON.stringify(current) ? current : refreshed || null;
+        const wantedId = current?.id || localStorage.getItem('selectedBusinessId');
+        if (!wantedId) return null;
+        const refreshed = data.find(business => business.id === wantedId);
+        if (!refreshed) { localStorage.removeItem('selectedBusinessId'); return null; }
+        // Keep the same object unless something that matters changed, so pages do not reload
+        // every time the POS sync stamps a new time on the business record.
+        return current && businessKey(current) === businessKey(refreshed) ? current : refreshed;
       });
     } catch (err) {
       console.error('Failed to fetch businesses', err);
@@ -52,8 +63,10 @@ export default function DashboardLayout() {
 
   useEffect(() => {
     fetchBusinesses();
-    const refresh = () => { if (document.visibilityState !== 'hidden') fetchBusinesses(); };
-    const timer = window.setInterval(refresh, 30000);
+    const refresh = () => {
+      if (document.visibilityState !== 'hidden' && Date.now() - lastBusinessFetch.current > 60000) fetchBusinesses();
+    };
+    const timer = window.setInterval(refresh, 300000);
     window.addEventListener('focus', refresh);
     return () => { window.clearInterval(timer); window.removeEventListener('focus', refresh); };
   }, [fetchBusinesses]);
@@ -187,7 +200,7 @@ export default function DashboardLayout() {
             data-testid="nav-filter"
             className="w-full h-8 rounded-md border border-zinc-200 bg-white pl-8 pr-12 text-sm placeholder:text-zinc-400 focus:outline-none focus:ring-2 focus:ring-blue-500/30"
           />
-          <kbd className="absolute right-2 top-1/2 -translate-y-1/2 hidden md:inline text-[10px] text-zinc-400 border border-zinc-200 rounded px-1">Ctrl K</kbd>
+          <kbd className="absolute right-2 top-1/2 -translate-y-1/2 hidden md:inline text-xs text-zinc-400 border border-zinc-200 rounded px-1">Ctrl K</kbd>
         </div>
       </div>
       <ScrollArea className="flex-1">
@@ -203,7 +216,7 @@ export default function DashboardLayout() {
                     type="button"
                     onClick={() => setOpenGroups(current => ({ ...current, [group.id]: !current[group.id] }))}
                     aria-expanded={Boolean(open)}
-                    className="w-full flex items-center justify-between px-3 pt-4 pb-1.5 text-[11px] font-semibold uppercase tracking-widest text-zinc-400 hover:text-zinc-600"
+                    className="w-full flex items-center justify-between px-3 pt-4 pb-1.5 text-xs font-semibold uppercase tracking-widest text-zinc-400 hover:text-zinc-600"
                   >
                     <span>{group.label}</span>
                     {!filtering && (open ? <ChevronDown className="h-3 w-3" /> : <ChevronRight className="h-3 w-3" />)}
@@ -260,8 +273,8 @@ export default function DashboardLayout() {
         <header className="h-14 fixed top-0 w-full bg-white/90 backdrop-blur-lg border-b border-zinc-200 z-50 flex items-center px-4 md:px-6" data-testid="top-nav">
           <Sheet open={mobileOpen} onOpenChange={setMobileOpen}>
             <SheetTrigger asChild>
-              <Button variant="ghost" size="icon" className="md:hidden mr-2 h-8 w-8" data-testid="mobile-menu-btn">
-                <Menu className="h-4 w-4" />
+              <Button variant="ghost" size="icon" className="md:hidden mr-1 h-10 w-10 shrink-0" data-testid="mobile-menu-btn" aria-label="Open menu">
+                <Menu className="h-5 w-5" />
               </Button>
             </SheetTrigger>
             <SheetContent side="left" className="w-64 p-0 bg-[#FAFAFA]">
@@ -273,28 +286,28 @@ export default function DashboardLayout() {
           </Sheet>
 
           <Link to="/" className="flex shrink-0 items-center mr-2 md:mr-4 md:w-56" data-testid="platform-logo" aria-label="Taskoora Admin home">
-            <Brand className="hidden sm:flex" /><span className="sm:hidden"><Brand subtitle="" /></span>
+            <Brand className="hidden sm:flex" /><span className="sm:hidden"><BrandMark size={28} /></span>
           </Link>
 
           {businesses.length > 0 && (
             <DropdownMenu>
               <DropdownMenuTrigger asChild>
-                <Button variant="outline" className="min-w-0 gap-2 h-8 text-sm border-zinc-200 shadow-sm" data-testid="business-switcher">
+                <Button variant="outline" className="min-w-0 flex-1 sm:flex-none justify-start gap-2 h-10 sm:h-8 text-sm border-zinc-200 shadow-sm" data-testid="business-switcher">
                   <div className="w-2 h-2 rounded-full shrink-0" style={{ backgroundColor: selectedBusiness?.branding?.primary_color || '#0055FF' }} />
-                  <span className="max-w-[160px] truncate">{selectedBusiness?.name || 'All businesses'}</span>
-                  <ChevronDown className="h-3 w-3 opacity-40" />
+                  <span className="min-w-0 flex-1 truncate text-left sm:max-w-[200px]">{selectedBusiness?.name || 'All restaurants'}</span>
+                  <ChevronDown className="h-3 w-3 opacity-40 shrink-0" />
                 </Button>
               </DropdownMenuTrigger>
               <DropdownMenuContent align="start" className="w-64 border-zinc-200 shadow-lg">
                 <div className="px-2 py-1.5">
-                  <p className="text-[11px] font-semibold uppercase tracking-widest text-zinc-400">Switch Business</p>
+                  <p className="text-xs font-semibold uppercase tracking-widest text-zinc-400">Choose a restaurant</p>
                 </div>
                 <DropdownMenuItem onClick={() => selectBusiness(null)} className={!selectedBusiness ? 'bg-blue-50' : ''}>
                   <div className="flex items-center gap-2.5 flex-1">
                     <div className="w-2.5 h-2.5 rounded-full shrink-0 bg-zinc-300" />
                     <div className="flex-1 min-w-0">
-                      <p className="text-sm font-medium truncate">All businesses</p>
-                      <p className="text-[11px] text-zinc-400">See everything across Taskoora</p>
+                      <p className="text-sm font-medium truncate">All restaurants</p>
+                      <p className="text-xs text-zinc-400">See everything across Taskoora</p>
                     </div>
                   </div>
                 </DropdownMenuItem>
@@ -310,9 +323,9 @@ export default function DashboardLayout() {
                       <div className="w-2.5 h-2.5 rounded-full shrink-0" style={{ backgroundColor: biz.branding?.primary_color || '#0055FF' }} />
                       <div className="flex-1 min-w-0">
                         <p className="text-sm font-medium truncate">{biz.name}</p>
-                        <p className="text-[11px] text-zinc-400">{biz.type}</p>
+                        <p className="text-xs text-zinc-400 capitalize">{biz.type}</p>
                       </div>
-                      <Badge variant="outline" className="text-[10px] shrink-0">{biz.plan}</Badge>
+                      <Badge variant="outline" className="text-xs shrink-0">{planLabel(biz.plan)}</Badge>
                     </div>
                   </DropdownMenuItem>
                 ))}
@@ -320,27 +333,27 @@ export default function DashboardLayout() {
             </DropdownMenu>
           )}
 
-          <div className="flex-1" />
-          <Button variant="ghost" size="icon" onClick={() => setPaletteOpen(true)} className="md:hidden h-8 w-8 mr-1" aria-label="Search pages"><Search className="h-4 w-4" /></Button>
+          <div className="hidden sm:block flex-1" />
+          <Button variant="ghost" size="icon" onClick={() => setPaletteOpen(true)} className="md:hidden h-10 w-10 shrink-0 ml-1" aria-label="Search pages"><Search className="h-5 w-5" /></Button>
           <Button variant="outline" onClick={() => setPaletteOpen(true)} className="hidden md:flex h-8 mr-2 gap-2 text-sm text-zinc-500 border-zinc-200 w-56 justify-start" data-testid="open-search">
-            <Search className="h-3.5 w-3.5" />Search pages…<kbd className="ml-auto text-[10px] border border-zinc-200 rounded px-1">Ctrl K</kbd>
+            <Search className="h-3.5 w-3.5" />Search pages…<kbd className="ml-auto text-xs border border-zinc-200 rounded px-1">Ctrl K</kbd>
           </Button>
 
           <DropdownMenu>
             <DropdownMenuTrigger asChild>
-              <Button variant="ghost" className="shrink-0 gap-2 h-8 text-sm" data-testid="user-menu">
+              <Button variant="ghost" className="shrink-0 gap-2 h-10 sm:h-8 px-2 text-sm" data-testid="user-menu" aria-label="Account menu">
                 <div className="w-6 h-6 rounded-full bg-blue-600 flex items-center justify-center">
-                  <span className="text-[10px] font-semibold text-white">{user?.name?.[0]?.toUpperCase() || 'U'}</span>
+                  <span className="text-xs font-semibold text-white">{user?.name?.[0]?.toUpperCase() || 'U'}</span>
                 </div>
                 <span className="hidden sm:inline text-zinc-700 font-medium">{user?.name}</span>
-                <ChevronDown className="h-3 w-3 opacity-40" />
+                <ChevronDown className="hidden sm:block h-3 w-3 opacity-40" />
               </Button>
             </DropdownMenuTrigger>
             <DropdownMenuContent align="end" className="w-56 border-zinc-200 shadow-lg">
               <div className="px-3 py-2">
                 <p className="text-sm font-medium text-zinc-900">{user?.name}</p>
                 <p className="text-xs text-zinc-500">{user?.email}</p>
-                <Badge className="mt-1.5 text-[10px] bg-blue-50 text-blue-700 border-blue-100 hover:bg-blue-50">{PLATFORM_ROLE_LABELS[user?.role] || user?.role?.replace(/_/g, ' ')}</Badge>
+                <Badge className="mt-1.5 text-xs bg-blue-50 text-blue-700 border-blue-100 hover:bg-blue-50">{PLATFORM_ROLE_LABELS[user?.role] || user?.role?.replace(/_/g, ' ')}</Badge>
               </div>
               <DropdownMenuSeparator />
               <DropdownMenuItem onClick={() => navigate('/security')} data-testid="security-link">
@@ -359,7 +372,7 @@ export default function DashboardLayout() {
         <aside className="fixed left-0 top-14 w-64 h-[calc(100vh-3.5rem)] bg-[#FAFAFA] border-r border-zinc-200 hidden md:flex flex-col" data-testid="sidebar">
           {navContent}
           <div className="p-4 border-t border-zinc-200">
-            <button type="button" onClick={() => setShortcutsOpen(true)} className="text-[11px] text-zinc-400 hover:text-zinc-600">Keyboard shortcuts <kbd className="ml-1 rounded border border-zinc-200 px-1">?</kbd></button>
+            <button type="button" onClick={() => setShortcutsOpen(true)} className="text-xs text-zinc-400 hover:text-zinc-600">Keyboard shortcuts <kbd className="ml-1 rounded border border-zinc-200 px-1">?</kbd></button>
           </div>
         </aside>
 

@@ -66,7 +66,9 @@ api.interceptors.response.use(
     const retryableAfterWake = ['get', 'head', 'options'].includes(method);
     const connectionFailed = error?.code === 'ECONNABORTED'
       || (error?.message === 'Network Error' && !error?.response)
-      || [502, 503, 504].includes(status);
+      || [502, 504].includes(status)
+      // A 503 with a JSON answer is the server speaking (e.g. "unhealthy" with a report), not a sleeping server.
+      || (status === 503 && !(error?.response?.data && typeof error.response.data === 'object'));
 
     if (connectionFailed && original && !original._networkRetry && retryableAfterWake) {
       original._networkRetry = true;
@@ -153,13 +155,21 @@ export function formatApiDetail(value) {
   return shorten(formatDetailValue(value));
 }
 
+// Plain sentences for the errors people meet most, instead of codes like MODULE_DISABLED.
+const LIMIT_WORDS = { 'users.max': 'team members', 'outlets.max': 'outlets', 'products.max': 'products', 'qr_codes.max': 'QR codes', 'businesses.max': 'restaurants', 'printers.max': 'printers' };
+export const PLAIN_ERRORS = {
+  MODULE_DISABLED: d => `${String(d.detail || 'This module is switched off for this restaurant').replace(/ module is disabled for this business$/, ' is switched off for this restaurant')}. Switch it on under Devices & system → Modules.`,
+  FEATURE_NOT_INCLUDED: d => `This needs a bigger plan${d.currentPlan ? ` than ${d.currentPlan}` : ''}. Change the plan to use it.`,
+  PLAN_LIMIT_REACHED: d => `This restaurant has reached its plan's limit${d.allowed != null ? ` of ${d.allowed}` : ''} ${LIMIT_WORDS[d.limit] || 'for this'}. Change the plan or add an add-on to go further.`,
+};
+
 // Format API error detail for display
 export function formatApiError(err) {
   if (err?.code === 'ECONNABORTED') {
     return 'The server may be waking up. Please try again shortly. Before repeating a save or payment, check whether it already completed.';
   }
   if (err?.message === 'Network Error' && !err?.response) {
-    return 'Unable to reach AdminCore. Check your connection and try again shortly.';
+    return 'Cannot reach the admin panel server. Check your internet connection and try again in a moment.';
   }
   const detail = err?.response?.data?.detail;
   if (!detail) return err?.message || 'Something went wrong';
@@ -167,6 +177,7 @@ export function formatApiError(err) {
   if (Array.isArray(detail)) return detail.map(e => e?.msg || formatDetailValue(e)).join(' ');
   if (detail?.msg) return detail.msg;
   if (detail?.message) return shorten(formatDetailValue(detail.message));
+  if (detail?.code && PLAIN_ERRORS[detail.code]) return PLAIN_ERRORS[detail.code](detail);
   if (detail?.code) {
     const parts = [detail.code];
     if (detail.module) parts.push(`module: ${detail.module}`);

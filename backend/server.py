@@ -2439,7 +2439,7 @@ async def read_live_pos_tenant(business: dict) -> dict:
     if not POS_CORE_API_BASE_URL:
         return {"available": False, "reason": "POS bridge is not configured"}
     if not business.get("pos_external_id") or not business.get("pos_tenant_id"):
-        return {"available": False, "reason": "This business is not linked to a POS tenant"}
+        return {"available": False, "reason": "This restaurant is not linked to a POS yet"}
     try:
         headers = await pos_headers_for_admin_business(business["id"])
         result = await pos_core_session_request("GET", f"admincore/tenants/{business['pos_external_id']}",
@@ -2470,7 +2470,7 @@ class PosFeatureChange(BaseModel):
 async def pos_feature_control_target(business: dict) -> tuple[dict, str]:
     """Headers and POS path for a linked business whose POS supports feature control (capability feature_control)."""
     if not POS_CORE_API_BASE_URL or not business.get("pos_external_id") or not business.get("pos_tenant_id"):
-        raise HTTPException(status_code=409, detail={"code": "POS_NOT_LINKED", "message": "This business is not linked to a POS tenant"})
+        raise HTTPException(status_code=409, detail={"code": "POS_NOT_LINKED", "message": "This restaurant is not linked to a POS yet"})
     headers = await pos_headers_for_admin_business(business["id"])
     capabilities = await pos_core_session_request("GET", "admincore/capabilities", extra_headers=headers, use_login=False)
     capabilities = capabilities.get("data", capabilities) if isinstance(capabilities, dict) else {}
@@ -3061,7 +3061,7 @@ def pos_bridge_resource(resource: str) -> dict:
 
 def ensure_pos_bridge_config():
     if not POS_CORE_API_BASE_URL:
-        raise HTTPException(status_code=503, detail="This AdminCore is not connected to a POS yet. Taskoora support sets the POS address (POS_CORE_API_BASE_URL) on the server.")
+        raise HTTPException(status_code=503, detail="The admin panel is not connected to a POS yet. Taskoora support sets the POS address on the server.")
 
 def normalize_pos_bridge_rows(payload):
     data = payload.get("data") if isinstance(payload, dict) and "data" in payload else payload
@@ -5168,14 +5168,20 @@ async def seed_data():
         if len(configured_password) < 12 or configured_password == DEFAULT_ADMIN_PASSWORD:
             logger.error("Refusing to create the bootstrap platform admin: set ADMIN_EMAIL and an ADMIN_PASSWORD of at least 12 characters")
             return
+        # Only add reference data that is missing: a new ADMIN_EMAIL must never create a second copy of
+        # every plan and module (duplicates break the unique indexes and make plan lookups ambiguous).
         for mod in SYSTEM_MODULES:
-            await db.modules.insert_one({**mod, "id": str(ObjectId()), "created_at": now})
+            await db.modules.update_one({"slug": mod["slug"]}, {"$setOnInsert": {**mod, "id": str(ObjectId()), "created_at": now}}, upsert=True)
         for plan_data in SEED_PLANS:
-            await db.plans.insert_one({**plan_data, "id": str(ObjectId()), "created_at": now, "updated_at": now})
+            await db.plans.update_one({"slug": plan_data["slug"]}, {"$setOnInsert": {**plan_data, "id": str(ObjectId()), "created_at": now, "updated_at": now}}, upsert=True)
         await db.users.insert_one({"id": str(ObjectId()), "email": admin_email, "password_hash": hash_password(configured_password), "name": "Platform Admin", "role": "platform_admin", "business_ids": [], "status": "active", "created_at": now, "updated_at": now})
         logger.info("Reference catalog and platform administrator initialized")
         return
 
+    if await db.businesses.count_documents({}) or await db.users.count_documents({}):
+        # Demo restaurants are only for a completely empty database, never on top of real (or restored) data.
+        logger.warning("Admin %s not found, but the database already has data: not adding demo data", admin_email)
+        return
     logger.info("Seeding database with demo data...")
 
     # Seed system modules

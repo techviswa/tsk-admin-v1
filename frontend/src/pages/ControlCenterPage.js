@@ -1,3 +1,4 @@
+import { actionLabel } from '@/lib/wording';
 import { useCallback, useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { useBusiness } from '@/components/layout/DashboardLayout';
@@ -117,13 +118,13 @@ export default function ControlCenterPage() {
       </div>
 
       <FulfillmentModeControls key={selectedBusiness?.id || 'all'} business={selectedBusiness} />
-      <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-4 gap-4">
+      <div className="grid grid-cols-2 xl:grid-cols-4 gap-3 sm:gap-4">
         {SUMMARY_CARDS.map(({ key, label, icon: Icon, color, money: isMoney }) => (
           <Card key={key} className="shadow-sm border-zinc-200">
             <CardContent className="p-5">
               <div className="flex items-center justify-between gap-4">
                 <div className="min-w-0">
-                  <p className="text-[11px] font-semibold uppercase tracking-widest text-zinc-400">{label}</p>
+                  <p className="text-xs font-semibold uppercase tracking-widest text-zinc-400">{label}</p>
                   <p className="text-2xl font-semibold text-zinc-900 mt-1 font-heading truncate">
                     {isMoney ? money(data?.summary?.[key]) : data?.summary?.[key] ?? 0}
                   </p>
@@ -166,7 +167,7 @@ export default function ControlCenterPage() {
       <Card className="shadow-sm border-zinc-200">
         <CardHeader className="px-5 py-4 border-b border-zinc-100 flex flex-row items-center justify-between">
           <CardTitle className="text-base font-medium text-zinc-900">Recent activity</CardTitle>
-          <Badge variant="outline" className="text-[11px]">{data?.scope || 'platform'}</Badge>
+          <Badge variant="outline" className="text-xs">{data?.scope || 'platform'}</Badge>
         </CardHeader>
         <CardContent className="p-0">
           {(data?.recent_activity || []).length === 0 ? (
@@ -176,7 +177,7 @@ export default function ControlCenterPage() {
               {data.recent_activity.map((log, index) => (
                 <div key={log.id || index} className="px-5 py-3 flex items-center justify-between gap-3 text-sm">
                   <div className="min-w-0">
-                    <p className="text-zinc-900 truncate">{log.entity_type} {log.action}</p>
+                    <p className="text-zinc-900 truncate">{actionLabel(log.action)}{log.entity_type ? ` · ${String(log.entity_type).replace(/_/g, ' ')}` : ''}</p>
                     <p className="text-xs text-zinc-400 truncate">{log.user_email || 'System'}</p>
                   </div>
                   <span className="text-xs text-zinc-400 whitespace-nowrap">{log.created_at ? new Date(log.created_at).toLocaleString() : '-'}</span>

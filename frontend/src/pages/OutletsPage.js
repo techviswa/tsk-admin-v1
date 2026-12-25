@@ -13,6 +13,7 @@ import { Table, TableSkeletonRows, TableBody, TableCell, TableHead, TableHeader,
 import { Sheet, SheetContent, SheetHeader, SheetTitle } from '@/components/ui/sheet';
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
 import { MapPin, Plus, MoreHorizontal, Pencil, Trash2, Building2 } from 'lucide-react';
+import ChooseBusiness from '@/components/ChooseBusiness';
 
 export default function OutletsPage() {
   const { selectedBusiness } = useBusiness();
@@ -68,11 +69,7 @@ export default function OutletsPage() {
 
   if (!selectedBusiness) {
     return (
-      <div className="text-center py-20" data-testid="outlets-page">
-        <Building2 className="h-12 w-12 mx-auto text-zinc-300 mb-4" />
-        <h2 className="text-lg font-medium text-zinc-900 font-heading">Choose a business</h2>
-        <p className="text-sm text-zinc-500 mt-1">Choose a business from the top navigation to manage outlets</p>
-      </div>
+      <ChooseBusiness title="Outlets" purpose="Choose a restaurant to manage its outlets." testId="outlets-page" />
     );
   }
 
@@ -155,12 +152,12 @@ export default function OutletsPage() {
         <Table>
           <TableHeader>
             <TableRow className="bg-zinc-50 hover:bg-zinc-50">
-              <TableHead className="text-[11px] font-semibold uppercase tracking-widest text-zinc-500">Name</TableHead>
-              <TableHead className="text-[11px] font-semibold uppercase tracking-widest text-zinc-500">Code</TableHead>
-              <TableHead className="text-[11px] font-semibold uppercase tracking-widest text-zinc-500">Location</TableHead>
-              <TableHead className="text-[11px] font-semibold uppercase tracking-widest text-zinc-500">Manager</TableHead>
-              <TableHead className="text-[11px] font-semibold uppercase tracking-widest text-zinc-500">Phone</TableHead>
-              <TableHead className="text-[11px] font-semibold uppercase tracking-widest text-zinc-500">Status</TableHead>
+              <TableHead className="text-xs font-semibold uppercase tracking-widest text-zinc-500">Name</TableHead>
+              <TableHead className="text-xs font-semibold uppercase tracking-widest text-zinc-500">Code</TableHead>
+              <TableHead className="text-xs font-semibold uppercase tracking-widest text-zinc-500">Location</TableHead>
+              <TableHead className="text-xs font-semibold uppercase tracking-widest text-zinc-500">Manager</TableHead>
+              <TableHead className="text-xs font-semibold uppercase tracking-widest text-zinc-500">Phone</TableHead>
+              <TableHead className="text-xs font-semibold uppercase tracking-widest text-zinc-500">Status</TableHead>
               <TableHead className="w-10" />
             </TableRow>
           </TableHeader>
@@ -185,13 +182,13 @@ export default function OutletsPage() {
                 <TableCell className="text-zinc-600 py-3">{o.manager_name || 'Not assigned'}</TableCell>
                 <TableCell className="text-zinc-600 py-3 font-mono text-xs">{o.phone || 'Not provided'}</TableCell>
                 <TableCell className="py-3">
-                  <Badge role="button" aria-disabled={blocked(o) || undefined} className={`text-[11px] cursor-pointer ${o.status === 'active' ? 'bg-emerald-100 text-emerald-700 border-emerald-200' : 'bg-zinc-100 text-zinc-600 border-zinc-200'}`} onClick={() => toggleStatus(o)}>
+                  <Badge role="button" aria-disabled={blocked(o) || undefined} className={`text-xs cursor-pointer ${o.status === 'active' ? 'bg-emerald-100 text-emerald-700 border-emerald-200' : 'bg-zinc-100 text-zinc-600 border-zinc-200'}`} onClick={() => toggleStatus(o)}>
                     {o.status}
                   </Badge>
                 </TableCell>
                 <TableCell className="py-3">
                   <DropdownMenu>
-                    <DropdownMenuTrigger asChild><Button variant="ghost" size="icon" className="h-7 w-7"><MoreHorizontal className="h-4 w-4" /></Button></DropdownMenuTrigger>
+                    <DropdownMenuTrigger asChild><Button variant="ghost" size="icon" className="h-9 w-9"><MoreHorizontal className="h-4 w-4" /></Button></DropdownMenuTrigger>
                     <DropdownMenuContent align="end" className="w-36">
                       <DropdownMenuItem disabled={blocked(o)} onClick={() => openEdit(o)}><Pencil className="h-3.5 w-3.5 mr-2" />Edit</DropdownMenuItem>
                       <DropdownMenuItem disabled={blocked(o)} onClick={() => handleDelete(o)} className="text-red-600 focus:text-red-600"><Trash2 className="h-3.5 w-3.5 mr-2" />Delete</DropdownMenuItem>

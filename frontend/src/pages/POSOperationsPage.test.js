@@ -22,7 +22,7 @@ afterEach(async () => { await act(async () => root.unmount()); });
 
 test('requires a business and never requests cross-business operational data', async () => {
   await act(async () => root.render(<POSOperationsPage />));
-  expect(element.textContent).toContain('Choose a business');
+  expect(element.textContent).toContain('Choose a restaurant');
   expect(api.get).not.toHaveBeenCalled();
 });
 
@@ -56,5 +56,6 @@ test('formats zero and false source values and removes nested secrets', () => {
   expect(displayValue(false)).toBe('No');
   expect(displayValue({ metadata: { token: 'private', public: 0 } })).not.toContain('private');
   expect(displayValue(0, 'money', 'USD')).toBe('0.00 USD');
-  expect(displayValue(10, 'money')).toContain('currency not provided');
+  expect(displayValue(10, 'money')).toBe('₹10.00');
+  expect(displayValue(100000, 'money', 'INR')).toBe('₹1,00,000.00');
 });

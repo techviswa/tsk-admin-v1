@@ -7,6 +7,7 @@ import { Card, CardContent } from '@/components/ui/card';
 import { Badge } from '@/components/ui/badge';
 import { Switch } from '@/components/ui/switch';
 import { Input } from '@/components/ui/input';
+import ChooseBusiness from '@/components/ChooseBusiness';
 import {
   BadgeDollarSign,
   Banknote,
@@ -152,11 +153,7 @@ export default function ModulesPage() {
 
   if (!selectedBusiness) {
     return (
-      <div className="text-center py-20" data-testid="modules-page">
-        <Building2 className="h-12 w-12 mx-auto text-zinc-300 mb-4" />
-        <h2 className="text-lg font-medium text-zinc-900 font-heading">Choose a business</h2>
-        <p className="text-sm text-zinc-500 mt-1">Pick one with the business switcher at the top of the page</p>
-      </div>
+      <ChooseBusiness title="Modules" purpose="Choose a restaurant to switch its modules on or off." testId="modules-page" />
     );
   }
 
@@ -174,9 +171,9 @@ export default function ModulesPage() {
       ) : (
         <div className="space-y-6">
           <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-            <Card><CardContent className="p-4"><p className="text-[11px] uppercase tracking-widest text-zinc-400 font-semibold">Total Modules</p><p className="text-2xl font-semibold text-zinc-950 mt-1">{modules.length}</p></CardContent></Card>
-            <Card><CardContent className="p-4"><p className="text-[11px] uppercase tracking-widest text-zinc-400 font-semibold">Enabled</p><p className="text-2xl font-semibold text-zinc-950 mt-1">{enabledCount}</p></CardContent></Card>
-            <Card><CardContent className="p-4"><p className="text-[11px] uppercase tracking-widest text-zinc-400 font-semibold">Core</p><p className="text-2xl font-semibold text-zinc-950 mt-1">{coreCount}</p></CardContent></Card>
+            <Card><CardContent className="p-4"><p className="text-xs uppercase tracking-widest text-zinc-400 font-semibold">Total Modules</p><p className="text-2xl font-semibold text-zinc-950 mt-1">{modules.length}</p></CardContent></Card>
+            <Card><CardContent className="p-4"><p className="text-xs uppercase tracking-widest text-zinc-400 font-semibold">Enabled</p><p className="text-2xl font-semibold text-zinc-950 mt-1">{enabledCount}</p></CardContent></Card>
+            <Card><CardContent className="p-4"><p className="text-xs uppercase tracking-widest text-zinc-400 font-semibold">Core</p><p className="text-2xl font-semibold text-zinc-950 mt-1">{coreCount}</p></CardContent></Card>
           </div>
 
           <div className="relative max-w-xl">
@@ -188,7 +185,7 @@ export default function ModulesPage() {
             <section key={category} className="space-y-3">
               <div className="flex items-center justify-between">
                 <h2 className="text-sm font-semibold text-zinc-900">{CATEGORY_LABELS[category] || category}</h2>
-                <Badge variant="outline" className="text-[10px]">{groupedModules[category].length} modules</Badge>
+                <Badge variant="outline" className="text-xs">{groupedModules[category].length} modules</Badge>
               </div>
               <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4">
                 {groupedModules[category].map(mod => {
@@ -206,7 +203,7 @@ export default function ModulesPage() {
                             </div>
                             <div className="min-w-0">
                               <h3 className="text-sm font-medium text-zinc-900 truncate">{mod.name}</h3>
-                              <Badge className={`text-[10px] mt-0.5 ${CATEGORY_COLORS[mod.category] || 'bg-zinc-50 text-zinc-600'}`}>{CATEGORY_LABELS[mod.category] || mod.category}</Badge>
+                              <Badge className={`text-xs mt-0.5 ${CATEGORY_COLORS[mod.category] || 'bg-zinc-50 text-zinc-600'}`}>{CATEGORY_LABELS[mod.category] || mod.category}</Badge>
                             </div>
                           </div>
                           <Switch
@@ -219,14 +216,13 @@ export default function ModulesPage() {
                         </div>
                         <p className="text-xs text-zinc-500 leading-relaxed min-h-[48px]">{mod.description}</p>
                         <div className="mt-3 flex flex-wrap items-center gap-2">
-                          {mod.is_core && <Badge variant="outline" className="text-[10px]">Core</Badge>}
-                          {mod.included ? <Badge className="text-[10px] bg-emerald-50 text-emerald-700 border-emerald-100">Included</Badge> : <Badge className="text-[10px] bg-amber-50 text-amber-700 border-amber-100">Outside Plan</Badge>}
-                          {mod.override && <Badge className="text-[10px] bg-violet-50 text-violet-700 border-violet-100">Override</Badge>}
-                          {lockedByPlan && <Badge className="text-[10px] bg-red-50 text-red-700 border-red-100">Locked</Badge>}
-                          <Badge variant="outline" className="text-[10px] font-mono">{mod.slug}</Badge>
+                          {mod.is_core && <Badge variant="outline" className="text-xs">Core</Badge>}
+                          {mod.included ? <Badge className="text-xs bg-emerald-50 text-emerald-700 border-emerald-100">Included</Badge> : <Badge className="text-xs bg-amber-50 text-amber-700 border-amber-100">Outside Plan</Badge>}
+                          {mod.override && <Badge className="text-xs bg-violet-50 text-violet-700 border-violet-100">Override</Badge>}
+                          {lockedByPlan && <Badge className="text-xs bg-red-50 text-red-700 border-red-100">Locked</Badge>}
                         </div>
                         {lockedByPlan && (
-                          <p className="mt-2 text-[11px] leading-4 text-red-600">Upgrade the plan or ask a platform admin to override this module.</p>
+                          <p className="mt-2 text-xs leading-4 text-red-600">Upgrade the plan or ask a platform admin to override this module.</p>
                         )}
                       </CardContent>
                     </Card>

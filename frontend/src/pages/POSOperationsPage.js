@@ -9,6 +9,7 @@ import { Input } from '@/components/ui/input';
 import { Badge } from '@/components/ui/badge';
 import { Sheet, SheetContent, SheetHeader, SheetTitle } from '@/components/ui/sheet';
 import { Table, TableSkeletonRows, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
+import ChooseBusiness from '@/components/ChooseBusiness';
 
 const PAGE_SIZE = 50;
 
@@ -70,7 +71,7 @@ export default function POSOperationsPage() {
 
   if (!config) return <p>Unknown POS module.</p>;
   const [about, emptyHint] = POS_AREA_HELP[resource] || ['', ''];
-  if (!businessId) return <div className="p-12 text-center"><h1 className="text-xl font-heading font-semibold text-zinc-950">{config.title}</h1>{about && <p className="mt-2 text-zinc-600">{about}</p>}<p className="mt-2 text-zinc-500">Choose a business from the switcher at the top to see its records.</p></div>;
+  if (!businessId) return <ChooseBusiness title={config.title} purpose={about ? `${about} Choose a restaurant to see its records.` : 'Choose a restaurant to see its records.'} />;
 
   const rows = data?.records || [];
   const total = data?.pagination?.total ?? data?.summary?.total ?? 0;

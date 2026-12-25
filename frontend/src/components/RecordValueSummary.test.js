@@ -11,6 +11,6 @@ test('financial summaries retain legitimate zero amounts and keep different curr
     await act(async () => root.render(<RecordValueSummary monetary label="Invoice totals" summary={{ total: 2, amount_total: null, amount_by_currency: [{ currency: 'USD', amount: 10 }, { currency: 'INR', amount: 20 }] }} />));
     expect(element.textContent).toContain('Multiple currencies');
     expect(element.textContent).toContain('10.00 USD');
-    expect(element.textContent).toContain('20.00 INR');
+    expect(element.textContent).toContain('₹20.00');
   } finally { await act(async () => root.unmount()); }
 });

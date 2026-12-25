@@ -270,7 +270,9 @@ class ProductionBootstrapTests(unittest.IsolatedAsyncioTestCase):
             await server.seed_data()
         self.assertEqual(fake.users.insert_one.await_count, 1)
         self.assertEqual(fake.users.insert_one.await_args.args[0]["role"], "platform_admin")
-        self.assertGreater(fake.plans.insert_one.await_count, 0)
+        # Reference plans are added only if missing (upsert), so a new ADMIN_EMAIL never duplicates them.
+        self.assertGreater(fake.plans.update_one.await_count, 0)
+        fake.plans.insert_one.assert_not_awaited()
 
     async def test_existing_admin_password_is_not_reset_to_the_default(self):
         fake = self.fake_db()

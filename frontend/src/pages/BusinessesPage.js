@@ -80,7 +80,7 @@ export default function BusinessesPage() {
         if (data.pos_provisioning_status === 'synced' || data.pos_provisioned) {
           toast.success('Business created and POS provisioning completed');
         } else {
-          toast.warning('Business saved in AdminCore. POS provisioning is queued and not ready yet.');
+          toast.warning('Restaurant saved. Its POS account is being set up; this takes a minute.');
         }
       }
       setSheetOpen(false);
@@ -168,13 +168,13 @@ export default function BusinessesPage() {
         <Table>
           <TableHeader>
             <TableRow className="bg-zinc-50 hover:bg-zinc-50">
-              <TableHead className="text-[11px] font-semibold uppercase tracking-widest text-zinc-500">Name</TableHead>
-              <TableHead className="text-[11px] font-semibold uppercase tracking-widest text-zinc-500">Type</TableHead>
-              <TableHead className="text-[11px] font-semibold uppercase tracking-widest text-zinc-500">Plan</TableHead>
-              <TableHead className="text-[11px] font-semibold uppercase tracking-widest text-zinc-500">Status</TableHead>
-              <TableHead className="text-[11px] font-semibold uppercase tracking-widest text-zinc-500">POS</TableHead>
-              <TableHead className="text-[11px] font-semibold uppercase tracking-widest text-zinc-500">Created</TableHead>
-              <TableHead className="text-[11px] font-semibold uppercase tracking-widest text-zinc-500">Open</TableHead>
+              <TableHead className="text-xs font-semibold uppercase tracking-widest text-zinc-500">Name</TableHead>
+              <TableHead className="text-xs font-semibold uppercase tracking-widest text-zinc-500">Type</TableHead>
+              <TableHead className="text-xs font-semibold uppercase tracking-widest text-zinc-500">Plan</TableHead>
+              <TableHead className="text-xs font-semibold uppercase tracking-widest text-zinc-500">Status</TableHead>
+              <TableHead className="text-xs font-semibold uppercase tracking-widest text-zinc-500">POS</TableHead>
+              <TableHead className="text-xs font-semibold uppercase tracking-widest text-zinc-500">Created</TableHead>
+              <TableHead className="text-xs font-semibold uppercase tracking-widest text-zinc-500">Open</TableHead>
               <TableHead className="w-10" />
             </TableRow>
           </TableHeader>
@@ -192,20 +192,20 @@ export default function BusinessesPage() {
                   </div>
                 </TableCell>
                 <TableCell className="text-zinc-600 capitalize py-3">{biz.type}</TableCell>
-                <TableCell className="py-3"><Badge variant="outline" className="text-[11px]">{planLabel(biz.plan)}</Badge></TableCell>
-                <TableCell className="py-3"><Badge className={`text-[11px] ${statusColor(biz.operational_ready === false ? 'pending' : biz.status)}`}>{biz.operational_ready === false && biz.status === 'active' ? 'Not ready' : biz.status}</Badge></TableCell>
+                <TableCell className="py-3"><Badge variant="outline" className="text-xs">{planLabel(biz.plan)}</Badge></TableCell>
+                <TableCell className="py-3"><Badge className={`text-xs ${statusColor(biz.operational_ready === false ? 'pending' : biz.status)}`}>{biz.operational_ready === false && biz.status === 'active' ? 'Not ready' : biz.status}</Badge></TableCell>
                 <TableCell className="py-3">
                   <div className="space-y-1">
-                    <Badge className={`text-[11px] ${posStatusColor(biz.pos_connection_state === 'setup_required' ? 'pending' : biz.pos_provisioning_status || (biz.pos_synced ? 'synced' : 'not_configured'))}`}>
+                    <Badge className={`text-xs ${posStatusColor(biz.pos_connection_state === 'setup_required' ? 'pending' : biz.pos_provisioning_status || (biz.pos_synced ? 'synced' : 'not_configured'))}`}>
                       {biz.pos_connection_state === 'setup_required' ? 'Connection needs review' : biz.pos_provisioning_status || (biz.pos_synced ? 'connected' : 'not configured')}
                     </Badge>
                     {biz.pos_provisioning_step && (
-                      <p className="text-[11px] text-zinc-600">
+                      <p className="text-xs text-zinc-600">
                         {{ business: 'Creating POS business', owner: 'Setting up owner access', outlet: 'Setting up outlet', verification: 'Verifying linked records', complete: 'Setup complete' }[biz.pos_provisioning_step] || 'Processing setup'}
                       </p>
                     )}
                     {biz.pos_provisioning_error && (
-                      <p className="max-w-[220px] truncate text-[11px] text-red-600" title={formatApiDetail(biz.pos_provisioning_error_detail || biz.pos_provisioning_error)}>
+                      <p className="max-w-[220px] truncate text-xs text-red-600" title={formatApiDetail(biz.pos_provisioning_error_detail || biz.pos_provisioning_error)}>
                         {formatApiDetail(biz.pos_provisioning_error)}
                       </p>
                     )}
@@ -228,7 +228,7 @@ export default function BusinessesPage() {
                 <TableCell className="py-3">
                   <DropdownMenu>
                     <DropdownMenuTrigger asChild>
-                      <Button variant="ghost" size="icon" className="h-7 w-7" data-testid={`business-actions-${biz.slug}`}><MoreHorizontal className="h-4 w-4" /></Button>
+                      <Button variant="ghost" size="icon" className="h-9 w-9" data-testid={`business-actions-${biz.slug}`}><MoreHorizontal className="h-4 w-4" /></Button>
                     </DropdownMenuTrigger>
                     <DropdownMenuContent align="end" className="w-44">
                       <DropdownMenuItem onClick={() => openOperation(biz, '/modules')}><Boxes className="h-3.5 w-3.5 mr-2" />Modules</DropdownMenuItem>
@@ -290,7 +290,7 @@ export default function BusinessesPage() {
               <div className="space-y-4 border-t border-zinc-200 pt-4">
                 <div>
                   <h3 className="text-sm font-semibold text-zinc-950">Owner's login</h3>
-                  <p className="text-xs text-zinc-500 mt-1">This login is created in AdminCore and provisioned to the connected POS.</p>
+                  <p className="text-xs text-zinc-500 mt-1">This is the owner's sign-in for the POS too.</p>
                 </div>
                 <div className="space-y-2">
                   <Label>Owner Name</Label>

@@ -103,10 +103,15 @@ export function displayValue(value, format, currency) {
   if (format === 'money') {
     if (typeof value === 'boolean' || !Number.isFinite(Number(value))) return 'Amount unavailable';
     const amount = Number(value).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
-    return `${amount} ${currency && /^[A-Z]{3}$/.test(currency) ? currency : '(currency not provided)'}`;
+    // Taskoora restaurants bill in rupees; a missing currency means INR.
+    if (!currency || currency === 'INR' || !/^[A-Z]{3}$/.test(currency)) return `₹${amount}`;
+    return `${amount} ${currency}`;
   }
   if (format === 'quantity') return Number.isFinite(Number(value)) ? Number(value).toLocaleString('en-IN', { maximumFractionDigits: 6 }) : 'Quantity unavailable';
   if (Array.isArray(value)) return value.map(item => displayValue(item)).join(', ');
-  if (typeof value === 'object') return Object.entries(value).filter(([key]) => !/token|secret|password|session_key|bank|pin/i.test(key)).map(([key, item]) => `${key}: ${displayValue(item)}`).join('; ');
-  return typeof value === 'boolean' ? (value ? 'Yes' : 'No') : String(value);
+  if (typeof value === 'object') return Object.entries(value).filter(([key]) => !/token|secret|password|session_key|bank|pin/i.test(key)).map(([key, item]) => `${displayValue(key)}: ${displayValue(item)}`).join('; ');
+  if (typeof value === 'boolean') return value ? 'Yes' : 'No';
+  // POS codes such as "pending_confirmation" read as "Pending confirmation".
+  if (typeof value === 'string' && /^[a-z]+(_[a-z0-9]+)+$/.test(value)) return value.replace(/_/g, ' ').replace(/^./, c => c.toUpperCase());
+  return String(value);
 }

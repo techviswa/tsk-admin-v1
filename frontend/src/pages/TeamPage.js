@@ -98,7 +98,7 @@ export default function TeamPage() {
                     <TableCell>
                       {!self && (
                         <DropdownMenu>
-                          <DropdownMenuTrigger asChild><Button variant="ghost" size="icon" className="h-7 w-7" aria-label={`Actions for ${m.name}`}><MoreHorizontal className="h-4 w-4" /></Button></DropdownMenuTrigger>
+                          <DropdownMenuTrigger asChild><Button variant="ghost" size="icon" className="h-9 w-9" aria-label={`Actions for ${m.name}`}><MoreHorizontal className="h-4 w-4" /></Button></DropdownMenuTrigger>
                           <DropdownMenuContent align="end" className="w-52">
                             <DropdownMenuItem onClick={() => setRoleFor(m)}><UserCog className="h-3.5 w-3.5 mr-2" />Change role</DropdownMenuItem>
                             {m.status !== 'disabled' && <DropdownMenuItem onClick={() => sendLink(m)}><Mail className="h-3.5 w-3.5 mr-2" />{m.invite_pending ? 'Resend invitation' : 'Send sign-in link'}</DropdownMenuItem>}

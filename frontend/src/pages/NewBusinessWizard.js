@@ -116,7 +116,7 @@ export default function NewBusinessWizard() {
           setProgress(p => ({ ...p, pos: 'failed', posDetail: data.pos_provisioning_error || 'The POS did not accept the new account. Retry from the Businesses page.' }));
           clearInterval(polling.current);
         } else if (status === 'not_configured') {
-          setProgress(p => ({ ...p, pos: 'skipped', posDetail: 'This AdminCore is not connected to a POS, so no POS account was made.' }));
+          setProgress(p => ({ ...p, pos: 'skipped', posDetail: 'The admin panel is not connected to a POS, so no POS account was made.' }));
           clearInterval(polling.current);
         } else if (tries > 40) {
           setProgress(p => ({ ...p, pos: 'working', posDetail: 'Still waiting for the POS. This continues in the background; check the Businesses page later.' }));
