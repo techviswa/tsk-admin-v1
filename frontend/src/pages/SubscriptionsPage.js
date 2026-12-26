@@ -19,7 +19,7 @@ import { formatRupees } from '@/pages/NewBusinessWizard';
 import { useAuth } from '@/contexts/AuthContext';
 import { hasPlatformPermission } from '@/lib/permissions';
 import { MoreHorizontal, ArrowUpDown, XCircle, PlayCircle, PauseCircle, MapPin, Users, Blocks, Plug, Building2, CalendarDays, Link2, IndianRupee, HandCoins, CalendarPlus, Printer } from 'lucide-react';
-import { RecordPaymentDialog, ExtendTrialDialog, printReceipt, inDate, PAYMENT_METHODS } from '@/components/subscriptions/BillingDialogs';
+import { awaitingPaymentText, RecordPaymentDialog, ExtendTrialDialog, printReceipt, inDate, PAYMENT_METHODS } from '@/components/subscriptions/BillingDialogs';
 
 const STATUS_COLORS = {
   active: 'bg-emerald-100 text-emerald-700 border-emerald-200',
@@ -27,6 +27,7 @@ const STATUS_COLORS = {
   expired: 'bg-red-100 text-red-700 border-red-200',
   cancelled: 'bg-zinc-100 text-zinc-600 border-zinc-200',
   suspended: 'bg-amber-100 text-amber-700 border-amber-200',
+  pending_payment: 'bg-amber-100 text-amber-800 border-amber-200',
 };
 
 const LIFECYCLE_TEXT = {
@@ -306,7 +307,7 @@ export default function SubscriptionsPage() {
                   {sub.pending_checkout && <Badge variant="outline" className="text-xs ml-1">payment started</Badge>}
                 </TableCell>
                 <TableCell className="text-zinc-600 py-3 text-sm capitalize">{sub.billing_cycle}</TableCell>
-                <TableCell className="text-zinc-500 py-3 text-xs">{['trial', 'trialing'].includes(sub.status) ? (sub.trial_end ? `Trial ends ${inDate(sub.trial_end)}` : 'Trial (no end date)') : inDate(sub.current_period_end)}</TableCell>
+                <TableCell className="text-zinc-500 py-3 text-xs">{sub.status === 'pending_payment' ? awaitingPaymentText(sub) : ['trial', 'trialing'].includes(sub.status) ? (sub.trial_end ? `Trial ends ${inDate(sub.trial_end)}` : 'Trial (no end date)') : inDate(sub.current_period_end)}</TableCell>
                 <TableCell className="text-zinc-700 py-3 text-sm font-medium">
                   {Number(sub.plan_pricing?.[sub.billing_cycle]) > 0
                     ? `${formatRupees(sub.plan_pricing[sub.billing_cycle])} a ${sub.billing_cycle === 'yearly' ? 'year' : 'month'}`

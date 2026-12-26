@@ -14,6 +14,7 @@ import os
 from datetime import datetime, timedelta, timezone
 
 VALID_MODES = {"off", "trials", "all"}
+AUTOPAY_TRIAL_BUFFER_DAYS = 2
 
 
 def expiry_mode(environ=os.environ) -> str:
@@ -39,7 +40,11 @@ def expiry_rules(mode: str, now: datetime, grace: int):
     now_iso = now.isoformat()
     rules = []
     if mode in {"trials", "all"}:
-        rules.append(({"status": {"$in": ["trial", "trialing"]}, "trial_end": {"$ne": None, "$lt": now_iso}}, "expired"))
+        # A trial that pays automatically is charged by Razorpay on the day it ends, and that payment makes it
+        # active. Give the payment two days to arrive before treating the trial as unpaid.
+        autopay_cutoff = (now - timedelta(days=AUTOPAY_TRIAL_BUFFER_DAYS)).isoformat()
+        rules.append(({"status": {"$in": ["trial", "trialing"]}, "trial_end": {"$ne": None, "$lt": now_iso}, "billing_provider_id": None}, "expired"))
+        rules.append(({"status": {"$in": ["trial", "trialing"]}, "trial_end": {"$ne": None, "$lt": autopay_cutoff}, "billing_provider_id": {"$ne": None}}, "expired"))
     if mode == "all":
         rules.append(({"status": {"$in": ["active", "renewal"]}, "current_period_end": {"$ne": None, "$lt": now_iso}}, "past_due"))
         cutoff = (now - timedelta(days=grace)).isoformat()

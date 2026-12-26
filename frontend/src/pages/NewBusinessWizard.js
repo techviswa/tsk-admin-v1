@@ -62,6 +62,11 @@ export default function NewBusinessWizard() {
   // What the owner email means: a new login, an existing owner (needs confirming), or not allowed.
   const [ownerCheck, setOwnerCheck] = useState(null);
   const [confirmOwner, setConfirmOwner] = useState(false);
+  // Pay before access: the POS stays closed until the first payment (the trial fee, or the plan's price).
+  const [payFirst, setPayFirst] = useState({ on: false, fee: 9 });
+  const [subscription, setSubscription] = useState(null);
+  const [payLink, setPayLink] = useState(null);
+  const [linkBusy, setLinkBusy] = useState(false);
   const polling = useRef(null);
 
   useEffect(() => {
@@ -71,6 +76,7 @@ export default function NewBusinessWizard() {
       const starter = usable.find(plan => plan.slug === 'starter') || usable[0];
       if (starter) setForm(f => (f.plan_id ? f : { ...f, plan_id: starter.id }));
     }).catch(() => setPlans([]));
+    api.get('/auth/config').then(({ data }) => setPayFirst({ on: Boolean(data?.payment_before_access), fee: Number(data?.trial_access_fee) || 9 })).catch(() => {});
     return () => clearInterval(polling.current);
   }, []);
 
@@ -110,7 +116,7 @@ export default function NewBusinessWizard() {
         const { data } = await api.get(`/businesses/${businessId}`);
         const status = data.pos_provisioning_status;
         if (status === 'synced' || data.pos_external_id) {
-          setProgress(p => ({ ...p, pos: 'done', posDetail: 'The owner can now sign in to the POS app.' }));
+          setProgress(p => ({ ...p, pos: 'done', posDetail: p.awaitingPayment ? 'The POS account is ready. The owner can sign in once the first payment is received.' : 'The owner can now sign in to the POS app.' }));
           clearInterval(polling.current);
         } else if (status === 'failed') {
           setProgress(p => ({ ...p, pos: 'failed', posDetail: data.pos_provisioning_error || 'The POS did not accept the new account. Retry from the Businesses page.' }));
@@ -145,8 +151,14 @@ export default function NewBusinessWizard() {
     if (canChoosePlan && form.plan_id) {
       setProgress(p => ({ ...p, plan: 'working' }));
       try {
-        await api.post('/subscriptions', { business_id: business.id, plan_id: form.plan_id, status: form.start, billing_cycle: form.billing_cycle });
-        setProgress(p => ({ ...p, plan: 'done', planDetail: form.start === 'trial' ? `${plan?.name} trial started (${plan?.trial_days || 14} days).` : `${plan?.name} plan started, billed ${form.billing_cycle}.` }));
+        const { data: sub } = await api.post('/subscriptions', { business_id: business.id, plan_id: form.plan_id, status: form.start, billing_cycle: form.billing_cycle });
+        setSubscription(sub || null);
+        const owed = sub?.status === 'pending_payment' ? (sub.awaiting_payment || {}) : null;
+        setProgress(p => ({ ...p, plan: 'done', awaitingPayment: Boolean(owed), planDetail: owed
+          ? (owed.kind === 'paid'
+            ? `${plan?.name} plan saved. The POS stays closed until the first payment${owed.amount ? ` of ${formatRupees(owed.amount)}` : ''} is received.`
+            : `${plan?.name} ${owed.kind === 'demo' ? 'demo' : 'trial'} saved. The POS stays closed until ${formatRupees(owed.amount)} is received.`)
+          : form.start === 'trial' ? `${plan?.name} trial started (${plan?.trial_days || 14} days).` : `${plan?.name} plan started, billed ${form.billing_cycle}.` }));
       } catch (err) {
         setProgress(p => ({ ...p, plan: 'failed', planDetail: `${formatApiError(err)} You can set the plan later in Subscriptions.` }));
       }
@@ -155,6 +167,18 @@ export default function NewBusinessWizard() {
     }
     refreshBusinesses?.();
     watchPos(business.id);
+  };
+
+  // Razorpay page for the first payment. For a trial it takes the small fee now and the plan's price when the trial ends.
+  const createPayLink = async () => {
+    setLinkBusy(true);
+    try {
+      const { data } = await api.post('/billing/checkout', { business_id: created.id, plan_slug: plan.slug, billing_cycle: form.billing_cycle });
+      setPayLink(data.short_url);
+      if (navigator.clipboard) await navigator.clipboard.writeText(data.short_url).catch(() => {});
+      toast.success('Payment link created and copied. Send it to the owner.');
+    } catch (err) { toast.error(formatApiError(err)); }
+    finally { setLinkBusy(false); }
   };
 
   const copyLogin = () => {
@@ -178,7 +202,18 @@ export default function NewBusinessWizard() {
         {created && (
           <Card className="shadow-sm border-blue-200 bg-blue-50/40"><CardContent className="p-5 space-y-3">
             <p className="text-sm font-medium text-zinc-900">Next steps</p>
+            {payLink && (
+              <p className="rounded-md border bg-white p-3 text-sm break-all" data-testid="wizard-payment-link-url">
+                Payment link for the owner: <a href={payLink} target="_blank" rel="noreferrer" className="text-blue-700 underline">{payLink}</a>
+              </p>
+            )}
             <div className="flex flex-wrap gap-2">
+              {subscription?.status === 'pending_payment' && Number(plan?.pricing?.[form.billing_cycle]) > 0 && (
+                <Button variant="outline" disabled={linkBusy} onClick={createPayLink} data-testid="wizard-payment-link">{linkBusy ? 'Creating link…' : 'Create payment link'}</Button>
+              )}
+              {subscription?.status === 'pending_payment' && (
+                <Button variant="outline" onClick={() => navigate('/subscriptions')} data-testid="wizard-record-payment">Record a payment received</Button>
+              )}
               <Button variant="outline" onClick={copyLogin}><Copy className="h-4 w-4 mr-1.5" />Copy owner's login</Button>
               <Button variant="outline" onClick={() => { selectBusiness?.(created); navigate('/outlets'); }}>Add outlets</Button>
               <Button variant="outline" onClick={() => { selectBusiness?.(created); navigate('/business-control'); }}>Review features & limits</Button>
@@ -266,7 +301,8 @@ export default function NewBusinessWizard() {
                 <div className="space-y-1.5">
                   <Label>Start with</Label>
                   <div className="flex gap-2">
-                    {[['trial', `Free trial${plan?.trial_days ? ` (${plan.trial_days} days)` : ''}`], ['active', 'Paid from today']].map(([value, label]) => (
+                    {[['trial', payFirst.on ? `Trial, ${formatRupees(payFirst.fee)} to start${plan?.trial_days ? ` (${plan.trial_days} days)` : ''}` : `Free trial${plan?.trial_days ? ` (${plan.trial_days} days)` : ''}`],
+                      ['active', payFirst.on ? 'Paid plan, first payment before access' : 'Paid from today']].map(([value, label]) => (
                       <button key={value} type="button" onClick={() => setForm(f => ({ ...f, start: value }))} className={`flex-1 rounded-md border px-3 py-2 text-sm ${form.start === value ? 'border-blue-600 bg-blue-50 text-blue-900' : 'border-zinc-200'}`}>{label}</button>
                     ))}
                   </div>
@@ -283,12 +319,17 @@ export default function NewBusinessWizard() {
             </>
           ) : <p className="text-sm text-zinc-600">New businesses start on the Starter plan. Taskoora staff can upgrade it later.</p>
         )}
+        {step === 2 && canChoosePlan && payFirst.on && (
+          <p className="text-sm text-amber-900 bg-amber-50 border border-amber-200 rounded-md p-3" data-testid="pay-first-note">
+            The POS stays closed until the first payment is received: {formatRupees(payFirst.fee)} for a trial or demo, or the plan's price for a paid start. You can send a payment link or record the payment after saving.
+          </p>
+        )}
 
         {step === 3 && (
           <dl className="grid gap-x-6 gap-y-3 sm:grid-cols-2 text-sm" data-testid="new-business-review">
             <div><dt className="text-zinc-500">Business</dt><dd className="font-medium text-zinc-900">{form.name} · {TYPES.find(t => t[0] === form.type)?.[1]}</dd></div>
             <div><dt className="text-zinc-500">Owner</dt><dd className="font-medium text-zinc-900">{form.owner_name} · {form.owner_email}</dd></div>
-            <div><dt className="text-zinc-500">Plan</dt><dd className="font-medium text-zinc-900">{canChoosePlan ? `${plan?.name || '—'} · ${form.start === 'trial' ? 'free trial' : 'paid'} · ${form.billing_cycle}` : 'Starter'}</dd></div>
+            <div><dt className="text-zinc-500">Plan</dt><dd className="font-medium text-zinc-900">{canChoosePlan ? `${plan?.name || '—'} · ${form.start === 'trial' ? (payFirst.on ? `trial, ${formatRupees(payFirst.fee)} to start` : 'free trial') : (payFirst.on ? 'paid, first payment before access' : 'paid')} · ${form.billing_cycle}` : 'Starter'}</dd></div>
             <div><dt className="text-zinc-500">POS</dt><dd className="font-medium text-zinc-900">A POS account and owner login are created automatically</dd></div>
           </dl>
         )}

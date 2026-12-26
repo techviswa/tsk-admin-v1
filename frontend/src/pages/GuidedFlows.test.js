@@ -94,6 +94,33 @@ test('the wizard will not move on until a step is complete, then creates busines
   expect(element.textContent).toContain('Business saved in AdminCore');
 });
 
+test('with pay before access, the wizard says the POS stays closed and offers a payment link', async () => {
+  api.get.mockImplementation(url => Promise.resolve({ data: url === '/plans'
+    ? [{ id: 'p1', name: 'Starter', slug: 'starter', pricing: { monthly: 999 }, trial_days: 14, pos_plan: 'starter' }]
+    : url === '/auth/config' ? { payment_before_access: true, trial_access_fee: 9 } : { pos_provisioning_status: 'pending' } }));
+  api.post.mockImplementation(url => Promise.resolve({ data: url === '/businesses' ? { id: 'new1', name: 'Dosa Hut' }
+    : url === '/subscriptions' ? { id: 's9', status: 'pending_payment', awaiting_payment: { kind: 'trial', amount: 9 } }
+    : { short_url: 'https://rzp.io/rzp/first' } }));
+  await act(async () => root.render(<NewBusinessWizard />));
+  await type(element.querySelector('#nb-name'), 'Dosa Hut');
+  await click(button('Continue'));
+  await type(element.querySelector('#nb-owner'), 'Ravi');
+  await type(element.querySelector('#nb-email'), 'ravi@dosahut.in');
+  await type(element.querySelector('#nb-pass'), 'dosahut2026');
+  await click(button('Continue'));
+  expect(button('Trial, ₹9 to start')).toBeTruthy();
+  expect(button('Paid plan, first payment before access')).toBeTruthy();
+  expect(element.querySelector('[data-testid="pay-first-note"]').textContent).toContain('stays closed until the first payment');
+  await click(button('Continue'));
+  expect(element.querySelector('[data-testid="new-business-review"]').textContent).toContain('trial, ₹9 to start');
+  await click(button('Create Dosa Hut'));
+  expect(element.textContent).toContain('The POS stays closed until ₹9 is received');
+  expect(button('Record a payment received')).toBeTruthy();
+  await click(button('Create payment link'));
+  expect(api.post).toHaveBeenCalledWith('/billing/checkout', { business_id: 'new1', plan_slug: 'starter', billing_cycle: 'monthly' });
+  expect(element.querySelector('[data-testid="wizard-payment-link-url"]').textContent).toContain('https://rzp.io/rzp/first');
+});
+
 test('changing a plan shows gains and losses before anything is saved', async () => {
   api.get.mockImplementation(url => Promise.resolve({ data: url === '/plans'
     ? [{ id: 'p2', name: 'Pro', slug: 'pro', pricing: { monthly: 2999 }, pos_plan: 'growth' }]

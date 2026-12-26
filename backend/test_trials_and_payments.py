@@ -78,6 +78,7 @@ class EndpointTests(unittest.IsolatedAsyncioTestCase):
         self.event = AsyncMock()
         with patch_shared_multiple(db=db, get_current_user=AsyncMock(return_value=ADMIN), validate_business_access=AsyncMock(),
                                    push_subscription_status_to_pos=self.push_status, push_admin_plan_to_pos=self.push_plan,
+                                   business_linked_to_pos=AsyncMock(return_value=True),
                                    record_subscription_event=self.event, create_audit_log=AsyncMock()):
             return await fn(*args, None)
 
@@ -159,7 +160,8 @@ class EndpointTests(unittest.IsolatedAsyncioTestCase):
         db = fake_db()
         db.subscriptions.find_one = AsyncMock(side_effect=[None, {"id": "x"}])
         with patch_shared_multiple(db=db, get_current_user=AsyncMock(return_value=ADMIN), validate_business_access=AsyncMock(),
-                                   push_admin_plan_to_pos=(push := AsyncMock()), record_subscription_event=AsyncMock(), create_audit_log=AsyncMock()):
+                                   push_admin_plan_to_pos=(push := AsyncMock()), business_linked_to_pos=AsyncMock(return_value=True),
+                                   record_subscription_event=AsyncMock(), create_audit_log=AsyncMock()):
             await server.create_subscription(SubscriptionCreate(business_id="b1", plan_id="p-pro", status="trial"), None)
         doc = db.subscriptions.insert_one.await_args.args[0]
         push.assert_awaited_once_with("b1", "trial", doc["trial_end"], "pro")

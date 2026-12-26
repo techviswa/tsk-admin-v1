@@ -229,6 +229,9 @@ class ManualPaymentCreate(BaseModel):
     billing_cycle: Optional[str] = None
     plan_id: Optional[str] = None
     note: str = Field("", max_length=500)
+    # "access_fee": the small payment that starts a trial or demo. "plan": the plan's own price. Left empty,
+    # a business still waiting for its first payment on a trial or demo is taken to be paying the access fee.
+    purpose: Optional[str] = None
 
 class BusinessAddonCreate(BaseModel):
     business_id: str

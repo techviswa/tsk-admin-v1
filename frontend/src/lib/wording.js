@@ -10,7 +10,7 @@ export const actionLabel = action => ACTION_WORDS[action] || String(action || 'C
 
 export const SUBSCRIPTION_STATUS_WORDS = {
   active: 'Paying', trial: 'On trial', trialing: 'On trial', renewal: 'Renewing', past_due: 'Payment overdue',
-  suspended: 'Suspended', expired: 'Expired', cancelled: 'Cancelled',
+  suspended: 'Suspended', expired: 'Expired', cancelled: 'Cancelled', pending_payment: 'Awaiting payment',
 };
 // Plan codes stay as they are in the database; staff see the names the POS and the website use.
 export const PLAN_WORDS = { free: 'Free', starter: 'Starter', pro: 'Growth', growth: 'Growth', business: 'Enterprise', enterprise: 'Enterprise' };
