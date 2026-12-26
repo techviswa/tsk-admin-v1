@@ -5682,6 +5682,8 @@ AUTH_LIMITED_PATHS = {"/api/auth/login", "/api/auth/register", "/api/auth/forgot
 # forged, which catches requests sent straight to the server address with a made-up visitor address.
 AUTH_SOURCE_LIMITER = SlidingWindowLimiter(int(os.environ.get("AUTH_REQUESTS_PER_MINUTE_PER_SOURCE", "30")))
 AUTH_NETWORK_LIMITER = SlidingWindowLimiter(int(os.environ.get("AUTH_REQUESTS_PER_MINUTE_PER_NETWORK", "240")))
+ADDRESS_HEADER_NAMES = {"x-forwarded-for", "cf-connecting-ip", "true-client-ip", "x-real-ip", "forwarded", "cf-ray", "x-vercel-forwarded-for", "rndr-id"}
+PROXY_HEADERS_LOGGED: list = []
 
 @app.middleware("http")
 async def request_hygiene(request: Request, call_next):
@@ -5690,6 +5692,12 @@ async def request_hygiene(request: Request, call_next):
     if csrf_rejected(request):
         return Response(status_code=403, content='{"detail":"Missing CSRF header"}', media_type="application/json", headers={"X-Request-ID": request_id})
     if request.method == "POST" and request.url.path in AUTH_LIMITED_PATHS:
+        if not PROXY_HEADERS_LOGGED and PRODUCTION_CONFIG_STATUS.get("production"):
+            # Once per start: which address headers the hosting sends (names only), so the limit below can be checked.
+            PROXY_HEADERS_LOGGED.append(True)
+            logger.info("Address headers on sign-in requests: %s; forwarded entries: %s",
+                        sorted(name for name in request.headers.keys() if name.lower() in ADDRESS_HEADER_NAMES),
+                        len([part for part in request.headers.get("x-forwarded-for", "").split(",") if part.strip()]))
         wait = AUTH_SOURCE_LIMITER.retry_after(client_ip_for(request)) or AUTH_NETWORK_LIMITER.retry_after(network_key_for(request))
         if wait:
             return Response(status_code=429, content='{"detail":"Too many attempts. Wait a minute and try again."}',

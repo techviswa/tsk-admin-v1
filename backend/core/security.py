@@ -76,9 +76,12 @@ def self_registration_enabled() -> bool:
         return flag.strip().lower() == "true"
     return not PRODUCTION_CONFIG_STATUS.get("production", False)
 
-def _forwarded_chain(request: Request) -> list:
+def _trusts_proxy_headers() -> bool:
     default_trust = "true" if PRODUCTION_CONFIG_STATUS.get("production") else "false"
-    if os.environ.get("TRUST_PROXY_HEADERS", default_trust).lower() != "true":
+    return os.environ.get("TRUST_PROXY_HEADERS", default_trust).lower() == "true"
+
+def _forwarded_chain(request: Request) -> list:
+    if not _trusts_proxy_headers():
         return []
     return [part.strip()[:64] for part in request.headers.get("x-forwarded-for", "").split(",") if part.strip()]
 
@@ -92,8 +95,16 @@ def client_ip_for(request: Request) -> str:
     return request.client.host if request.client else "unknown"
 
 def network_key_for(request: Request) -> str:
-    """The address our own hosting added last. It cannot be forged by the sender. Many visitors can share it
-    (everyone arriving through the website does), so it only suits generous ceilings."""
+    """The address that connected to our hosting, as the hosting itself reports it. It cannot be forged by the
+    sender. Many visitors can share it (everyone arriving through the website does), so it only suits generous
+    ceilings. Render's network sets CF-Connecting-IP and overwrites any copy the sender supplied; the last
+    X-Forwarded-For entry is not usable there because it is an internal address that changes per request."""
+    if not _trusts_proxy_headers():
+        return request.client.host if request.client else "unknown"
+    for header in ("cf-connecting-ip", "true-client-ip"):
+        value = request.headers.get(header, "").strip()[:64]
+        if value:
+            return value
     chain = _forwarded_chain(request)
     if chain:
         return chain[-1]

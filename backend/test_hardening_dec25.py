@@ -136,6 +136,10 @@ class RequestLimiterTests(unittest.TestCase):
         with patch.dict(os.environ, {"TRUST_PROXY_HEADERS": "true"}):
             self.assertEqual(security.client_ip_for(forged), "203.0.113.77")   # what the sender claimed
             self.assertEqual(security.network_key_for(forged), "198.51.100.4")  # what our hosting added
+            # Render's network reports the real caller in CF-Connecting-IP; a changing forwarded chain does not matter.
+            for chain in ("203.0.113.1, 10.1.1.1", "203.0.113.2, 10.2.2.2"):
+                direct = request({"x-forwarded-for": chain, "cf-connecting-ip": "192.0.2.50"})
+                self.assertEqual(security.network_key_for(direct), "192.0.2.50")
         with patch.dict(os.environ, {"TRUST_PROXY_HEADERS": "false"}):
             self.assertEqual(security.network_key_for(forged), "10.0.0.9")
 
