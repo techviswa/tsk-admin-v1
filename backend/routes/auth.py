@@ -1,5 +1,6 @@
 """Sign in, sign out, refresh, and two-step login (MFA). Mounted at /api/auth."""
 
+import access_policy
 import base64
 import email_service
 import hashlib
@@ -82,7 +83,9 @@ async def login(req: LoginRequest, request: Request, response: Response):
 async def auth_config():
     """Non-sensitive switches the login screen needs before anyone is signed in."""
     return {"self_registration": self_registration_enabled(), "mfa_required_for_platform_staff": platform_mfa_required(),
-            "password_reset": email_service.configured()}
+            "password_reset": email_service.configured(),
+            # Shown to staff adding a restaurant: is the first payment needed before the POS opens, and the trial fee.
+            "payment_before_access": access_policy.enabled(), "trial_access_fee": access_policy.trial_fee()}
 
 @auth_router.post("/register")
 async def register(req: RegisterRequest, response: Response):

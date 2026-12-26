@@ -28,35 +28,61 @@ export function paidUntilAfter(sub, planId, cycle, paidOn) {
   return addMonths(start, cycle === 'yearly' ? 12 : 1);
 }
 
+const rupees = value => `₹${Number(value || 0).toLocaleString('en-IN')}`;
+// A business whose POS stays closed until its first payment: is that payment the small fee that starts a trial or demo?
+export const awaitsAccessFee = sub => sub?.status === 'pending_payment' && ['trial', 'demo'].includes(sub?.awaiting_payment?.kind);
+
+export function awaitingPaymentText(sub) {
+  const owed = sub?.awaiting_payment || {};
+  if (owed.kind === 'trial') return `POS closed. Waiting for ${rupees(owed.amount)} to start the trial`;
+  if (owed.kind === 'demo') return `POS closed. Waiting for ${rupees(owed.amount)} to open the demo`;
+  return owed.amount ? `POS closed. Waiting for the first payment of ${rupees(owed.amount)}` : 'POS closed. Waiting for the first payment';
+}
+
 export function RecordPaymentDialog({ sub, plans, onClose, onSaved }) {
   const [form, setForm] = useState(null);
   const [saving, setSaving] = useState(false);
   const paidPlans = plans.filter(p => p.slug !== 'free');
+  const feeDue = awaitsAccessFee(sub);
+  const isDemo = sub?.awaiting_payment?.kind === 'demo';
 
   useEffect(() => {
     if (!sub) { setForm(null); return; }
     const plan = plans.find(p => p.id === sub.plan_id);
     const cycle = sub.billing_cycle || 'monthly';
-    setForm({ plan_id: sub.plan_id || '', billing_cycle: cycle, amount: String(plan?.pricing?.[cycle] || ''), method: 'upi', reference: '', paid_on: today(), note: '' });
+    const fee = awaitsAccessFee(sub);
+    setForm({ plan_id: sub.plan_id || '', billing_cycle: cycle, amount: String(fee ? sub.awaiting_payment.amount : plan?.pricing?.[cycle] || ''),
+              method: 'upi', reference: '', paid_on: today(), note: '', purpose: fee ? 'access_fee' : 'plan' });
   }, [sub, plans]);
 
   if (!sub || !form) return null;
   const set = patch => setForm(current => {
     const next = { ...current, ...patch };
-    if ('plan_id' in patch || 'billing_cycle' in patch) {
+    if ('purpose' in patch) {
+      if (patch.purpose === 'access_fee') next.plan_id = sub.plan_id;
+      const plan = plans.find(p => p.id === next.plan_id);
+      next.amount = String(patch.purpose === 'access_fee' ? sub.awaiting_payment.amount : plan?.pricing?.[next.billing_cycle] || '');
+    } else if ('plan_id' in patch || 'billing_cycle' in patch) {
       const plan = plans.find(p => p.id === next.plan_id);
       next.amount = String(plan?.pricing?.[next.billing_cycle] || next.amount);
     }
     return next;
   });
   const amount = Number(form.amount);
-  const valid = form.plan_id && amount > 0 && form.method && form.paid_on;
+  const startsAccess = feeDue && form.purpose === 'access_fee';
+  const feeTooSmall = startsAccess && amount < Number(sub.awaiting_payment.amount);
+  const valid = form.plan_id && amount > 0 && form.method && form.paid_on && !feeTooSmall;
+  const trialDays = Number(plans.find(p => p.id === sub.plan_id)?.trial_days) || 14;
+  const trialEnds = new Date(Date.now() + trialDays * 86400000);
 
   const save = async () => {
     setSaving(true);
     try {
       const { data } = await api.post(`/subscriptions/${sub.id}/payments`, { ...form, amount, paid_on: form.paid_on });
-      toast.success(`Receipt ${data.payment.receipt_number} recorded. ${sub.business_name} is paid until ${inDate(data.payment.period_end)}.`);
+      const opened = data.payment.purpose === 'access_fee';
+      toast.success(opened
+        ? `Receipt ${data.payment.receipt_number} recorded. The POS is open for ${sub.business_name}${data.payment.period_end ? `; the trial runs until ${inDate(data.payment.period_end)}` : ''}.`
+        : `Receipt ${data.payment.receipt_number} recorded. ${sub.business_name} is paid until ${inDate(data.payment.period_end)}.`);
       onSaved(data.payment);
     } catch (err) { toast.error(formatApiError(err)); }
     finally { setSaving(false); }
@@ -69,17 +95,29 @@ export function RecordPaymentDialog({ sub, plans, onClose, onSaved }) {
           <DialogTitle>Record a payment: {sub.business_name}</DialogTitle>
           <DialogDescription>For money received outside Razorpay, such as UPI, bank transfer or cash. It renews the plan and gives a receipt number.</DialogDescription>
         </DialogHeader>
+        {sub.status === 'pending_payment' && (
+          <p className="text-sm text-amber-900 bg-amber-50 border border-amber-200 rounded-md p-3" data-testid="awaiting-payment-note">{awaitingPaymentText(sub)}. Recording it opens the POS for the owner.</p>
+        )}
         <div className="grid grid-cols-2 gap-3">
+          {feeDue && (
+            <div className="space-y-1.5 col-span-2">
+              <Label htmlFor="pay-purpose">This payment is for</Label>
+              <select id="pay-purpose" className={selectClass} value={form.purpose} onChange={e => set({ purpose: e.target.value })}>
+                <option value="access_fee">{isDemo ? `Opening the demo (${rupees(sub.awaiting_payment.amount)})` : `Starting the ${trialDays}-day trial (${rupees(sub.awaiting_payment.amount)})`}</option>
+                {!isDemo && <option value="plan">The plan's full price (skip the trial)</option>}
+              </select>
+            </div>
+          )}
           <div className="space-y-1.5 col-span-2 sm:col-span-1">
             <Label htmlFor="pay-plan">Plan</Label>
-            <select id="pay-plan" className={selectClass} value={form.plan_id} onChange={e => set({ plan_id: e.target.value })}>
+            <select id="pay-plan" className={selectClass} value={form.plan_id} disabled={startsAccess} onChange={e => set({ plan_id: e.target.value })}>
               <option value="">Choose…</option>
-              {paidPlans.map(p => <option key={p.id} value={p.id}>{p.name}</option>)}
+              {(startsAccess ? plans.filter(p => p.id === sub.plan_id) : paidPlans).map(p => <option key={p.id} value={p.id}>{p.name}</option>)}
             </select>
           </div>
           <div className="space-y-1.5 col-span-2 sm:col-span-1">
             <Label htmlFor="pay-cycle">Pays for</Label>
-            <select id="pay-cycle" className={selectClass} value={form.billing_cycle} onChange={e => set({ billing_cycle: e.target.value })}>
+            <select id="pay-cycle" className={selectClass} value={form.billing_cycle} disabled={startsAccess} onChange={e => set({ billing_cycle: e.target.value })}>
               <option value="monthly">1 month</option>
               <option value="yearly">1 year</option>
             </select>
@@ -107,9 +145,13 @@ export function RecordPaymentDialog({ sub, plans, onClose, onSaved }) {
             <Input id="pay-note" value={form.note} maxLength={500} onChange={e => set({ note: e.target.value })} />
           </div>
         </div>
+        {feeTooSmall && <p className="text-sm text-red-700">The payment that opens the POS is {rupees(sub.awaiting_payment.amount)} or more.</p>}
         {form.plan_id && (
           <p className="text-sm text-zinc-700 bg-zinc-50 rounded-md p-3" data-testid="paid-until-preview">
-            After saving, {sub.business_name} is paid until <span className="font-medium">{inDate(paidUntilAfter(sub, form.plan_id, form.billing_cycle, form.paid_on))}</span>.
+            {startsAccess
+              ? (isDemo ? <>After saving, the POS opens for {sub.business_name} on the Free plan.</>
+                : <>After saving, the POS opens for {sub.business_name} and the trial runs until <span className="font-medium">{inDate(trialEnds)}</span>.</>)
+              : <>After saving, {sub.business_name} is paid until <span className="font-medium">{inDate(paidUntilAfter(sub, form.plan_id, form.billing_cycle, form.paid_on))}</span>.</>}
           </p>
         )}
         <DialogFooter className="gap-2 sm:gap-0">

@@ -19,6 +19,9 @@ from datetime import datetime, timedelta, timezone
 
 import requests
 
+import access_policy
+import subscription_dates
+
 # AdminCore plan slug -> POS plan key (limits and features enforced by the POS).
 PLAN_TO_POS = {"free": "starter", "starter": "starter", "pro": "growth", "business": "enterprise"}
 
@@ -191,7 +194,10 @@ class SaasBilling:
         if sub:
             return sub
         now = self.now().isoformat()
-        sub = {"id": uuid.uuid4().hex, "business_id": business_id, "plan_id": None, "plan_slug": None, "status": "trial",
+        hold = access_policy.enabled(self.environ)
+        sub = {"id": uuid.uuid4().hex, "business_id": business_id, "plan_id": None, "plan_slug": None,
+               "status": access_policy.PENDING if hold else "trial",
+               "awaiting_payment": {"kind": "paid", "amount": None, "billing_cycle": "monthly"} if hold else None,
                "billing_cycle": "monthly", "current_period_start": now, "current_period_end": None, "trial_start": now, "trial_end": None,
                "cancelled_at": None, "billing_provider": None, "billing_provider_id": None, "metadata": {}, "created_at": now, "updated_at": now}
         await self.db.subscriptions.insert_one(dict(sub))
@@ -222,16 +228,27 @@ class SaasBilling:
             "plan_id": rz_plan, "total_count": total_count, "quantity": 1, "customer_notify": 1,
             "notes": {"admincore_subscription_id": sub["id"], "admincore_business_id": business_id, "plan_slug": plan["slug"], "billing_cycle": cycle},
         }
+        # A business waiting to start its trial pays the small access fee now. Razorpay takes the plan's price
+        # for the first time on the day the trial ends, and then every period.
+        trial_end = None
+        if access_policy.is_access_fee(sub) and (sub.get("awaiting_payment") or {}).get("kind") == "trial" and sub.get("plan_id") == plan["id"]:
+            ends = self.now() + timedelta(days=subscription_dates.trial_days(plan))
+            trial_end = ends.isoformat()
+            payload["start_at"] = int(ends.timestamp())
+            payload["addons"] = [{"item": {"name": "Trial access", "amount": paise(access_policy.trial_fee(self.environ)), "currency": "INR"}}]
+            payload["notes"]["trial"] = "1"
         notify = {k: v for k, v in {"notify_email": notify_email, "notify_phone": notify_phone}.items() if v}
         if notify:
             payload["notify_info"] = notify
         created = await self.run(self.client().create_subscription, payload)
         checkout = {"razorpay_subscription_id": created["id"], "short_url": created.get("short_url"), "plan_id": plan["id"],
                     "plan_slug": plan["slug"], "billing_cycle": cycle, "created_at": self.now().isoformat()}
+        if trial_end:
+            checkout["trial_end"] = trial_end
         await self.db.subscriptions.update_one({"id": sub["id"]}, {"$set": {"pending_checkout": checkout, "updated_at": self.now().isoformat()}})
         await self.record_event(business_id, "CHECKOUT_STARTED", actor, {"plan_slug": plan["slug"], "billing_cycle": cycle, "razorpay_subscription_id": created["id"]})
         await self.audit(business_id, actor.get("id"), actor.get("email"), "checkout_started", "subscription", sub["id"], {"plan": plan["slug"], "cycle": cycle})
-        return {"short_url": checkout["short_url"], "razorpay_subscription_id": created["id"], "reused": False}
+        return {"short_url": checkout["short_url"], "razorpay_subscription_id": created["id"], "reused": False, "trial_end": trial_end}
 
     async def cancel(self, business_id: str, actor: dict) -> dict:
         sub = await self.db.subscriptions.find_one({"business_id": business_id}, {"_id": 0})
@@ -308,6 +325,23 @@ class SaasBilling:
         now = self.now().isoformat()
         if payment and payment.get("id") and event == "subscription.charged":
             await self.record_payment(sub, entity, payment)
+        if event == "subscription.authenticated":
+            # The customer paid the access fee and approved automatic payments: the trial starts now.
+            if not (is_pending and pending.get("trial_end")):
+                return
+            trial_end = iso_from_unix(entity.get("start_at")) or pending["trial_end"]
+            await self.push_state(sub["business_id"], "trial", trial_end, pending.get("plan_slug"))
+            if payment and payment.get("id"):
+                await self.record_payment(sub, entity, payment, purpose="access_fee")
+            await self.db.subscriptions.update_one({"id": sub["id"]}, {"$set": {
+                "status": "trial", "plan_id": pending.get("plan_id"), "plan_slug": pending.get("plan_slug"), "billing_cycle": pending.get("billing_cycle"),
+                "billing_provider": "razorpay", "billing_provider_id": rz_id, "trial_start": now, "trial_end": trial_end,
+                "current_period_start": now, "current_period_end": trial_end, "awaiting_payment": None, "pending_checkout": None,
+                "billing_last_event_at": int(event_created_at or 0) or sub.get("billing_last_event_at"), "updated_at": now}})
+            if pending.get("plan_slug"):
+                await self.db.businesses.update_one({"id": sub["business_id"]}, {"$set": {"plan": pending["plan_slug"]}})
+            await self.record_event(sub["business_id"], "TRIAL_STARTED", system, {"razorpay_subscription_id": rz_id, "trial_end": trial_end})
+            return
         new_status = STATUS_BY_EVENT.get(event)
         if not new_status:
             return
@@ -323,7 +357,8 @@ class SaasBilling:
             await self.push_state(sub["business_id"], "active", period_end, plan_slug)
             update = {"status": "active", "plan_id": plan_id, "plan_slug": plan_slug, "billing_cycle": cycle, "billing_provider": "razorpay",
                       "billing_provider_id": rz_id, "current_period_start": period_start, "current_period_end": period_end,
-                      "trial_end": None, "billing_last_event_at": stamp or sub.get("billing_last_event_at"), "updated_at": now}
+                      "trial_end": None, "awaiting_payment": None,
+                      "billing_last_event_at": stamp or sub.get("billing_last_event_at"), "updated_at": now}
             if is_pending:
                 update["pending_checkout"] = None
             await self.db.subscriptions.update_one({"id": sub["id"]}, {"$set": update})
@@ -352,13 +387,13 @@ class SaasBilling:
         await self.audit(sub["business_id"], "system", "billing@razorpay", "status_changed", "subscription", sub["id"],
                          {"from_status": sub.get("status"), "to_status": new_status, "reason": event})
 
-    async def record_payment(self, sub: dict, entity: dict, payment: dict):
+    async def record_payment(self, sub: dict, entity: dict, payment: dict, purpose: str = "plan"):
         if await self.db.billing_payments.find_one({"payment_id": payment["id"]}):
             return
         doc = {
             "id": uuid.uuid4().hex, "payment_id": payment["id"], "business_id": sub["business_id"], "subscription_id": sub["id"],
             "razorpay_subscription_id": entity.get("id"), "invoice_id": payment.get("invoice_id"), "amount": (payment.get("amount") or 0) / 100,
-            "currency": payment.get("currency") or "INR", "status": payment.get("status"), "method": payment.get("method"),
+            "currency": payment.get("currency") or "INR", "status": payment.get("status"), "method": payment.get("method"), "purpose": purpose,
             "period_start": iso_from_unix(entity.get("current_start")), "period_end": iso_from_unix(entity.get("current_end")),
             "created_at": self.now().isoformat(),
         }

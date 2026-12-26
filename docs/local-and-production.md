@@ -168,3 +168,21 @@ channel online before relying on it offline; a cached dine-in price is not a
 substitute for an uncached delivery price. Queued sales are priced by the server
 on replay. The business must approve how differences from provisional offline
 totals and cash collected are reviewed before enabling this workflow live.
+
+## Payment rules (added 2026-12-26)
+
+Set on the server (Render → tsk-admin-v1 → Environment). None of these is a secret.
+
+| Setting | What it does | Default |
+|---|---|---|
+| `PAYMENT_BEFORE_ACCESS` | `true`: a new restaurant's POS stays closed (nobody can sign in) until its first payment is received. | `false` |
+| `TRIAL_ACCESS_FEE_RUPEES` | The small payment that starts a trial or opens a Free demo. | `9` |
+| `SUBSCRIPTION_AUTO_EXPIRY` | `off`, `trials` or `all`. With `all`, an unpaid plan is marked overdue when its period ends and becomes read-only after the grace days. | `off` |
+| `SUBSCRIPTION_GRACE_DAYS` | Days a paid plan keeps working after its period ends, under `all`. | `7` |
+
+How a new restaurant opens, with `PAYMENT_BEFORE_ACCESS=true`:
+
+- **Trial:** saved as "Awaiting payment". Recording ₹9 (Subscriptions → ⋯ → Record a payment), or the owner paying the Razorpay link, starts the trial. The Razorpay link takes ₹9 now and the plan's price on the day the trial ends, then every period.
+- **Paid plan:** saved as "Awaiting payment". Recording the plan's price, or the owner paying the Razorpay link, starts the paid period.
+- **Free demo:** opens when ₹9 is recorded by hand. There is no online link for it, because the Free plan has no price.
+- Staff can still open a restaurant by hand with "Activate" (it is recorded in the activity log).

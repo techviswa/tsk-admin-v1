@@ -50,6 +50,7 @@ import subscription_lifecycle
 import subscription_dates
 import backups
 import pos_password_check
+import access_policy
 import uptime_watch
 import billing_emails
 import email_service
@@ -566,6 +567,7 @@ async def run_pos_provisioning_job(job: dict):
         ), timeout=300)
         if not result.get("configured"):
             raise HTTPException(status_code=503, detail="This AdminCore is not connected to a POS yet")
+        await push_access_state_after_provisioning(business_id)
         await db.pos_provisioning_jobs.update_one(
             job_filter,
             {"$set": {"status": "synced", "current_step": "complete", "result": result, "owner_password": "", "finished_at": datetime.now(timezone.utc).isoformat(), "updated_at": datetime.now(timezone.utc).isoformat()},
@@ -1946,15 +1948,24 @@ async def create_subscription(data: SubscriptionCreate, request: Request):
     if data.billing_cycle not in subscription_dates.CYCLE_MONTHS:
         raise HTTPException(status_code=400, detail="billing_cycle must be monthly or yearly")
     now_ts = datetime.now(timezone.utc)
-    trial_end = subscription_dates.trial_end_for(plan, now_ts) if data.status in subscription_dates.TRIAL_STATUSES else None
-    period_end = subscription_dates.first_period_end(plan, data.billing_cycle, now_ts)
+    # Pay before access: nothing starts until the first payment. The POS is told "suspended" and what is owed is kept.
+    hold = access_policy.enabled() and data.status in subscription_dates.TRIAL_STATUSES + ("active",)
+    awaiting = access_policy.awaiting_for(plan, data.status, data.billing_cycle) if hold else None
+    status = access_policy.PENDING if hold else data.status
+    trial_end = subscription_dates.trial_end_for(plan, now_ts) if status in subscription_dates.TRIAL_STATUSES else None
+    period_end = None if hold else subscription_dates.first_period_end(plan, data.billing_cycle, now_ts)
+    linked_before = await business_linked_to_pos(data.business_id)
     # The POS enforces the plan, so it must accept the plan and status before AdminCore records them.
-    await push_admin_plan_to_pos(data.business_id, data.status, trial_end or period_end, plan["slug"])
-    doc = {"id": str(ObjectId()), "business_id": data.business_id, "plan_id": data.plan_id, "plan_slug": plan["slug"], "status": data.status, "billing_cycle": data.billing_cycle, "current_period_start": now_ts.isoformat(), "current_period_end": period_end, "trial_start": now_ts.isoformat() if trial_end else None, "trial_end": trial_end, "cancelled_at": None, "billing_provider": None, "billing_provider_id": None, "metadata": {}, "created_at": now_ts.isoformat(), "updated_at": now_ts.isoformat()}
+    await push_admin_plan_to_pos(data.business_id, status, trial_end or period_end, plan["slug"])
+    doc = {"id": str(ObjectId()), "business_id": data.business_id, "plan_id": data.plan_id, "plan_slug": plan["slug"], "status": status, "awaiting_payment": awaiting, "billing_cycle": data.billing_cycle, "current_period_start": now_ts.isoformat(), "current_period_end": period_end, "trial_start": now_ts.isoformat() if trial_end else None, "trial_end": trial_end, "cancelled_at": None, "billing_provider": None, "billing_provider_id": None, "metadata": {}, "created_at": now_ts.isoformat(), "updated_at": now_ts.isoformat()}
     await db.subscriptions.insert_one(doc)
     await db.businesses.update_one({"id": data.business_id}, {"$set": {"plan": plan["slug"]}})
-    await record_subscription_event(data.business_id, "TRIAL_STARTED" if data.status in ["trial", "trialing"] else "SUBSCRIPTION_CREATED", user, {"plan_id": data.plan_id, "status": data.status})
-    await create_audit_log(data.business_id, user["id"], user["email"], "created", "subscription", doc["id"], {"plan": plan["name"], "status": data.status})
+    if not linked_before and await business_linked_to_pos(data.business_id):
+        # The POS account finished being set up while this was being saved, so the push above reached nothing.
+        await push_admin_plan_to_pos(data.business_id, status, trial_end or period_end, plan["slug"])
+    event_type = "AWAITING_PAYMENT" if hold else "TRIAL_STARTED" if status in ["trial", "trialing"] else "SUBSCRIPTION_CREATED"
+    await record_subscription_event(data.business_id, event_type, user, {"plan_id": data.plan_id, "status": status, **({"awaiting_payment": awaiting} if hold else {})})
+    await create_audit_log(data.business_id, user["id"], user["email"], "created", "subscription", doc["id"], {"plan": plan["name"], "status": status})
     return {k: v for k, v in doc.items() if k != "_id"}
 
 @subscription_router.put("/{sub_id}")
@@ -1990,6 +2001,8 @@ async def update_subscription(sub_id: str, data: SubscriptionUpdate, request: Re
     new_status = update_data.get("status", sub.get("status"))
     period_end = subscription_dates.pos_period_end(new_status, {**sub, **update_data})
     dates_changed = any(field in update_data and update_data[field] != sub.get(field) for field in ("current_period_end", "trial_end"))
+    if status_changed and sub.get("status") == access_policy.PENDING:
+        update_data["awaiting_payment"] = None  # staff opened or closed it by hand: nothing is being waited for any more
     if ending:
         await stop_automatic_payment(sub)
         update_data.update(pending_checkout=None, billing_provider_id=None)
@@ -2097,7 +2110,13 @@ async def record_manual_payment(sub_id: str, data: ManualPaymentCreate, request:
     plan = await db.plans.find_one({"id": data.plan_id or sub.get("plan_id")}, {"_id": 0})
     if not plan:
         raise HTTPException(status_code=400, detail="Choose the plan this payment is for")
-    if subscription_dates.is_free_plan(plan):
+    if data.purpose not in (None, "access_fee", "plan"):
+        raise HTTPException(status_code=400, detail="purpose must be access_fee or plan")
+    # The small payment that opens a trial or demo for a business still waiting for its first payment.
+    access_fee = access_policy.is_access_fee(sub, data.purpose) and plan["id"] == sub.get("plan_id")
+    if access_fee and data.amount < access_policy.trial_fee():
+        raise HTTPException(status_code=400, detail=f"The payment that starts a trial or demo is ₹{access_policy.trial_fee()}")
+    if subscription_dates.is_free_plan(plan) and not access_fee:
         raise HTTPException(status_code=400, detail="The Free plan has nothing to pay for")
     reference = data.reference.strip()
     if reference and await db.billing_payments.find_one({"business_id": sub["business_id"], "reference": reference}, {"_id": 1}):
@@ -2111,6 +2130,13 @@ async def record_manual_payment(sub_id: str, data: ManualPaymentCreate, request:
         raise HTTPException(status_code=400, detail="paid_on must be within the last year and not in the future")
     same_plan = plan["id"] == sub.get("plan_id") and cycle == sub.get("billing_cycle")
     period_start, period_end = subscription_dates.paid_period(sub, cycle, paid_at, same_plan)
+    new_status, trial_end = "active", None
+    if access_fee:
+        # A trial runs its usual length from today; a Free demo simply opens. Neither is a paid month.
+        period_start = now_ts.isoformat()
+        period_end = subscription_dates.first_period_end(plan, cycle, now_ts)
+        if (sub.get("awaiting_payment") or {}).get("kind") == "trial":
+            new_status, trial_end = "trial", subscription_dates.trial_end_for(plan, now_ts)
     # Two saves at the same moment (a double click, or two staff) must not record the payment twice and add
     # two paid periods. The first claims the subscription for a few seconds; the second is told to wait.
     claim = await db.subscriptions.update_one(
@@ -2120,22 +2146,26 @@ async def record_manual_payment(sub_id: str, data: ManualPaymentCreate, request:
         raise HTTPException(status_code=409, detail={"code": "PAYMENT_IN_PROGRESS", "message": "A payment for this subscription is being saved right now. Wait a few seconds, then check the payment list before trying again."})
     try:
         # The POS must accept the paid plan and date first; nothing is recorded if it does not.
-        await push_admin_plan_to_pos(sub["business_id"], "active", period_end, plan["slug"])
+        await push_admin_plan_to_pos(sub["business_id"], new_status, trial_end or period_end, plan["slug"])
         receipt = await next_receipt_number(now_ts)
         payment = {
             "id": uuid.uuid4().hex, "payment_id": receipt, "receipt_number": receipt, "source": "manual",
             "business_id": sub["business_id"], "subscription_id": sub_id, "plan_id": plan["id"], "plan_slug": plan["slug"], "plan_name": plan.get("name"),
             "billing_cycle": cycle, "amount": round(float(data.amount), 2), "currency": "INR", "status": "captured", "method": method,
-            "reference": reference or None, "paid_on": paid_at.isoformat(), "period_start": period_start, "period_end": period_end,
+            "reference": reference or None, "paid_on": paid_at.isoformat(), "period_start": period_start, "period_end": trial_end or period_end,
+            "purpose": "access_fee" if access_fee else "plan",
             "note": data.note.strip() or None, "recorded_by": {"id": user["id"], "email": user["email"]}, "created_at": now_ts.isoformat(),
         }
         try:
             await db.billing_payments.insert_one(dict(payment))
         except DuplicateKeyError:
             raise HTTPException(status_code=409, detail={"code": "DUPLICATE_REFERENCE", "message": f"A payment with reference {reference} is already recorded for this business."})
-        update = {"status": "active", "plan_id": plan["id"], "plan_slug": plan["slug"], "billing_cycle": cycle,
-                  "current_period_start": period_start, "current_period_end": period_end, "trial_end": None,
+        update = {"status": new_status, "plan_id": plan["id"], "plan_slug": plan["slug"], "billing_cycle": cycle,
+                  "current_period_start": period_start, "current_period_end": period_end, "trial_end": trial_end,
+                  "awaiting_payment": None,
                   "cancel_at_period_end": False, "cancelled_at": None, "updated_at": now_ts.isoformat()}
+        if trial_end:
+            update["trial_start"] = now_ts.isoformat()
         await db.subscriptions.update_one({"id": sub_id}, {"$set": update, "$unset": {"payment_in_progress_until": ""}})
     except BaseException:
         # Nothing was recorded: let the next attempt through straight away.
@@ -2143,8 +2173,11 @@ async def record_manual_payment(sub_id: str, data: ManualPaymentCreate, request:
         raise
     await db.businesses.update_one({"id": sub["business_id"]}, {"$set": {"plan": plan["slug"]}})
     details = {"receipt_number": receipt, "amount": payment["amount"], "method": method, "reference": payment["reference"],
-               "plan": plan["slug"], "billing_cycle": cycle, "period_end": period_end, "from_status": sub.get("status")}
+               "plan": plan["slug"], "billing_cycle": cycle, "period_end": trial_end or period_end, "from_status": sub.get("status"),
+               "to_status": new_status, "purpose": payment["purpose"]}
     await record_subscription_event(sub["business_id"], "PAYMENT_RECORDED", user, details)
+    if trial_end:
+        await record_subscription_event(sub["business_id"], "TRIAL_STARTED", user, {"plan_id": plan["id"], "trial_end": trial_end})
     await create_audit_log(sub["business_id"], user["id"], user["email"], "payment_recorded", "subscription", sub_id, details)
     receipt_to = None
     if email_service.configured():
@@ -3613,11 +3646,13 @@ async def pos_headers_for_admin_business(business_id: Optional[str]) -> dict:
         "x-tenant-id": tenant_id,
     }
 
-SUBSCRIPTION_STATUSES = ["active", "trial", "trialing", "renewal", "past_due", "suspended", "expired", "cancelled"]
+SUBSCRIPTION_STATUSES = ["active", "trial", "trialing", "renewal", "past_due", "suspended", "expired", "cancelled", access_policy.PENDING]
 # Admin subscription status -> the state the POS enforces. Data is never deleted in any of them.
 POS_SUBSCRIPTION_STATUS = {
     "active": "active", "renewal": "active", "trial": "trialing", "trialing": "trialing",
     "past_due": "past_due", "suspended": "suspended", "expired": "expired", "cancelled": "cancelled",
+    # Waiting for the first payment: the POS stays closed (nobody can sign in) until it arrives.
+    access_policy.PENDING: "suspended",
 }
 
 def effective_pos_status(business_status: Optional[str], subscription_status: Optional[str]) -> str:
@@ -3664,6 +3699,21 @@ async def push_billing_state_to_pos(business_id: str, new_subscription_status: s
         # reconcile_pos_entitlements sends this business's real features and limits again (within 30 seconds).
         await db.businesses.update_one({"id": business_id}, {"$unset": {"pos_entitlements_applied": ""}})
     return result
+
+async def business_linked_to_pos(business_id: str) -> bool:
+    business = await db.businesses.find_one({"id": business_id}, {"_id": 0, "pos_external_id": 1, "pos_tenant_id": 1}) or {}
+    return bool(POS_CORE_API_BASE_URL and business.get("pos_external_id") and business.get("pos_tenant_id"))
+
+async def push_access_state_after_provisioning(business_id: str):
+    """A new POS account is created open. Its subscription may have been saved while the account was still being
+    set up, when there was nothing to tell the POS, so send the real plan and state now. With pay-before-access
+    on, a business with no subscription yet is closed until one is started and paid."""
+    sub = await db.subscriptions.find_one({"business_id": business_id}, {"_id": 0})
+    if sub:
+        plan_slug = sub.get("plan_slug") if saas_billing.PLAN_TO_POS.get(sub.get("plan_slug") or "") else None
+        await push_billing_state_to_pos(business_id, sub.get("status"), subscription_dates.pos_period_end(sub.get("status"), sub), plan_slug)
+    elif access_policy.enabled():
+        await push_pos_tenant_state(business_id, "suspended")
 
 async def push_admin_plan_to_pos(business_id: str, subscription_status: str, period_end: Optional[str], plan_slug: str):
     """An administrator's plan choice: the POS must receive the plan itself, not only the subscription status."""

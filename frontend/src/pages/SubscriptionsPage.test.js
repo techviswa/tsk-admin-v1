@@ -78,6 +78,31 @@ test('recording a UPI payment renews from the current end date and shows a recei
   expect(toast.success.mock.calls[0][0]).toContain('TSK/26-27/0001');
 });
 
+test('a restaurant awaiting payment shows what is owed, and nine rupees starts its trial', async () => {
+  api.get.mockImplementation(url => Promise.resolve({ data: url === '/subscriptions'
+    ? [{ id: 's7', business_id: 'b1', business_name: 'Cafe', status: 'pending_payment', plan_id: 'p-start', plan_name: 'Starter', plan_slug: 'starter', billing_cycle: 'monthly',
+         awaiting_payment: { kind: 'trial', amount: 9 }, plan_pricing: { monthly: 999 } }]
+    : url === '/plans' ? plans : {} }));
+  api.post.mockResolvedValue({ data: { payment: { receipt_number: 'TSK/26-27/0002', purpose: 'access_fee', period_end: '2027-01-09T00:00:00+00:00' } } });
+  await act(async () => root.render(<SubscriptionsPage />));
+  expect(element.textContent).toContain('Awaiting payment');
+  expect(element.textContent).toContain('POS closed. Waiting for ₹9 to start the trial');
+  await act(async () => buttonIn(element, 'Record a payment').click());
+  const dialog = document.querySelector('[data-testid="record-payment-dialog"]');
+  expect(dialog.querySelector('#pay-amount').value).toBe('9');
+  expect(dialog.querySelector('#pay-purpose').value).toBe('access_fee');
+  expect(dialog.querySelector('[data-testid="paid-until-preview"]').textContent).toContain('the POS opens for Cafe and the trial runs until');
+  await act(async () => setField(dialog.querySelector('#pay-amount'), '5'));
+  expect(buttonIn(dialog, 'Record payment').disabled).toBe(true);
+  await act(async () => setField(dialog.querySelector('#pay-purpose'), 'plan'));
+  expect(dialog.querySelector('#pay-amount').value).toBe('999');
+  await act(async () => setField(dialog.querySelector('#pay-purpose'), 'access_fee'));
+  await act(async () => buttonIn(dialog, 'Record payment').click());
+  expect(api.post).toHaveBeenCalledWith('/subscriptions/s7/payments', expect.objectContaining({ amount: 9, purpose: 'access_fee', plan_id: 'p-start' }));
+  const { toast } = require('sonner');
+  expect(toast.success.mock.calls[0][0]).toContain('The POS is open for Cafe');
+});
+
 test('auto-pay customers cannot have payments recorded by hand, and trials can be extended', async () => {
   api.get.mockImplementation(url => Promise.resolve({ data: url === '/subscriptions'
     ? [{ id: 's4', business_id: 'b1', business_name: 'Cafe', status: 'active', auto_pay: true, plan_pricing: {} },
