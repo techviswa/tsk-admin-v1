@@ -118,6 +118,22 @@ class EndpointTests(unittest.IsolatedAsyncioTestCase):
                 await server.record_manual_payment("s1", ManualPaymentCreate(amount=999, method="cash"), None)
         db.billing_payments.insert_one.assert_not_awaited()
         db.counters.find_one_and_update.assert_not_awaited()
+        # ...and the short "payment being saved" claim is released, so the retry is not told to wait.
+        self.assertEqual(db.subscriptions.update_one.await_args.args[1], {"$unset": {"payment_in_progress_until": ""}})
+
+    async def test_a_second_save_at_the_same_moment_records_nothing(self):
+        sub = {"id": "s1", "business_id": "b1", "status": "active", "plan_id": "p-pro", "billing_cycle": "monthly",
+               "current_period_end": (NOW + timedelta(days=3)).isoformat()}
+        db = fake_db(sub)
+        # The first save holds the claim, so this one's conditional update matches nothing.
+        db.subscriptions.update_one = AsyncMock(return_value=SimpleNamespace(modified_count=0, matched_count=0))
+        with self.assertRaises(HTTPException) as caught:
+            await self.call(server.record_manual_payment, "s1", ManualPaymentCreate(amount=2999, method="cash"), db=db)
+        self.assertEqual((caught.exception.status_code, caught.exception.detail["code"]), (409, "PAYMENT_IN_PROGRESS"))
+        claim_filter = db.subscriptions.update_one.await_args.args[0]
+        self.assertIn("payment_in_progress_until", str(claim_filter))
+        self.push_plan.assert_not_awaited()
+        db.billing_payments.insert_one.assert_not_awaited()
 
     async def test_refused_payments(self):
         base = {"id": "s1", "business_id": "b1", "status": "active", "plan_id": "p-pro", "billing_cycle": "monthly"}

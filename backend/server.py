@@ -118,7 +118,10 @@ from core.entitlements import (
 )
 from routes.feature_flags import ff_router
 from core.security import (
+    client_ip_for,
     get_current_user,
+    network_key_for,
+    off_loop,
     hash_password,
     require_business_admin_scope,
     require_business_management,
@@ -141,10 +144,16 @@ pos_next_request_at = 0.0
 
 # ===== APP =====
 from error_reporting import init_error_reporting
+from request_limits import SlidingWindowLimiter
+import housekeeping
 
 # Sentry (only when SENTRY_DSN is set), before the app is created so its errors are reported too.
 init_error_reporting()
-app = FastAPI(title="AdminCore API", version="1.0.0")
+# The interactive API pages list every route; in production they are only useful to an attacker.
+_API_DOCS_ON = not PRODUCTION_CONFIG_STATUS.get("production") or os.environ.get("API_DOCS_ENABLED", "").lower() == "true"
+app = FastAPI(title="AdminCore API", version="1.0.0",
+              docs_url="/docs" if _API_DOCS_ON else None, redoc_url="/redoc" if _API_DOCS_ON else None,
+              openapi_url="/openapi.json" if _API_DOCS_ON else None)
 api_router = APIRouter(prefix="/api")
 
 @api_router.get("/health")
@@ -317,20 +326,23 @@ def mark_pos_rate_limited(response=None) -> int:
 
 def send_pos_request(session, method, url, **kwargs):
     global pos_next_request_at
-    # All bridge callers, including pagination and login, share the same gate.
+    # All bridge callers, including pagination and login, share the same pacing: requests to the POS start at
+    # least POS_CORE_REQUEST_INTERVAL_SECONDS apart. The lock is held only long enough to take the next start
+    # time. Holding it across the request itself made every other caller (a plan change, a suspension, a
+    # payment) wait for as long as a slow POS took to answer the one in front, up to 20 seconds each.
     with pos_request_lock:
         raise_if_pos_rate_limited(url)
-        delay = pos_next_request_at - time.monotonic()
-        if delay > 0:
-            time.sleep(delay)
-        try:
-            response = session.request(method, url, **kwargs)
-            if response.status_code == 429:
-                mark_pos_rate_limited(response)
-                raise_if_pos_rate_limited(url)
-            return response
-        finally:
-            pos_next_request_at = time.monotonic() + POS_CORE_REQUEST_INTERVAL_SECONDS
+        start_at = max(time.monotonic(), pos_next_request_at)
+        pos_next_request_at = start_at + POS_CORE_REQUEST_INTERVAL_SECONDS
+    delay = start_at - time.monotonic()
+    if delay > 0:
+        time.sleep(delay)
+        raise_if_pos_rate_limited(url)  # the POS may have asked everyone to slow down while this one waited
+    response = session.request(method, url, **kwargs)
+    if response.status_code == 429:
+        mark_pos_rate_limited(response)
+        raise_if_pos_rate_limited(url)
+    return response
 
 def raise_if_pos_rate_limited(resource: str):
     remaining = pos_rate_limit_seconds_remaining()
@@ -900,8 +912,10 @@ async def provision_business_to_pos_endpoint(business_id: str, data: BusinessPro
     if not POS_CORE_API_BASE_URL:
         raise HTTPException(status_code=503, detail="This AdminCore is not connected to a POS yet")
     user = await get_current_user(request)
-    if user["role"] not in ["platform_admin", "business_owner"]:
-        raise HTTPException(status_code=403, detail="Insufficient permissions")
+    # Setting up a restaurant on the POS creates or links an owner login for any email address, so like adding
+    # a restaurant it is for Taskoora staff only. A restaurant's own owner must not be able to do it.
+    if not has_platform_permission(user, "businesses.write"):
+        raise HTTPException(status_code=403, detail="Only the Taskoora team can set up a restaurant on the POS")
     await validate_business_access(user, business_id)
     owner_email = (data.owner_email or "").strip().lower()
     owner_password = data.owner_password or ""
@@ -1750,7 +1764,7 @@ async def update_user(user_id: str, data: UserUpdate, request: Request, response
         async with import_lease(db.pos_import_leases, 'platform', 'admin-identities'):
             fresh_actor = await get_current_user(request)
             require_roles(fresh_actor, 'platform_admin')
-            if not await db.users.count_documents({'role': 'platform_admin', 'status': {'$ne': 'inactive'}, 'id': {'$ne': user_id}}):
+            if not await db.users.count_documents({'role': 'platform_admin', 'status': {'$nin': ['inactive', 'disabled']}, 'id': {'$ne': user_id}}):
                 raise HTTPException(409, 'The last platform admin cannot be demoted or disabled')
             applied = await db.users.update_one({'id': user_id, 'role': 'platform_admin'}, local_update)
             if not applied.matched_count:
@@ -1847,7 +1861,7 @@ async def delete_user(user_id: str, request: Request):
         raise HTTPException(status_code=400, detail="You cannot delete your own account")
     if user["role"] != "platform_admin" and (target.get("role") in PLATFORM_ROLES | {"support_admin"} or not target.get("business_ids")):
         raise HTTPException(status_code=403, detail="Only platform admins can delete platform accounts")
-    if target.get("role") == "platform_admin" and await db.users.count_documents({"role": "platform_admin", "status": {"$ne": "inactive"}, "id": {"$ne": user_id}}) == 0:
+    if target.get("role") == "platform_admin" and await db.users.count_documents({"role": "platform_admin", "status": {"$nin": ["inactive", "disabled"]}, "id": {"$ne": user_id}}) == 0:
         raise HTTPException(status_code=409, detail="The last platform admin cannot be deleted")
     await validate_business_access_many(user, target.get("business_ids", []))
     for business_id in target.get("business_ids", []):
@@ -1861,7 +1875,7 @@ async def delete_user(user_id: str, request: Request):
     if target.get('role') == 'platform_admin':
         async with import_lease(db.pos_import_leases, 'platform', 'admin-identities'):
             require_roles(await get_current_user(request), 'platform_admin')
-            if not await db.users.count_documents({'role': 'platform_admin', 'status': {'$ne': 'inactive'}, 'id': {'$ne': user_id}}):
+            if not await db.users.count_documents({'role': 'platform_admin', 'status': {'$nin': ['inactive', 'disabled']}, 'id': {'$ne': user_id}}):
                 raise HTTPException(409, 'The last platform admin cannot be deleted')
             result = await db.users.delete_one({'id': user_id, 'role': 'platform_admin'})
     else:
@@ -2097,21 +2111,36 @@ async def record_manual_payment(sub_id: str, data: ManualPaymentCreate, request:
         raise HTTPException(status_code=400, detail="paid_on must be within the last year and not in the future")
     same_plan = plan["id"] == sub.get("plan_id") and cycle == sub.get("billing_cycle")
     period_start, period_end = subscription_dates.paid_period(sub, cycle, paid_at, same_plan)
-    # The POS must accept the paid plan and date first; nothing is recorded if it does not.
-    await push_admin_plan_to_pos(sub["business_id"], "active", period_end, plan["slug"])
-    receipt = await next_receipt_number(now_ts)
-    payment = {
-        "id": uuid.uuid4().hex, "payment_id": receipt, "receipt_number": receipt, "source": "manual",
-        "business_id": sub["business_id"], "subscription_id": sub_id, "plan_id": plan["id"], "plan_slug": plan["slug"], "plan_name": plan.get("name"),
-        "billing_cycle": cycle, "amount": round(float(data.amount), 2), "currency": "INR", "status": "captured", "method": method,
-        "reference": reference or None, "paid_on": paid_at.isoformat(), "period_start": period_start, "period_end": period_end,
-        "note": data.note.strip() or None, "recorded_by": {"id": user["id"], "email": user["email"]}, "created_at": now_ts.isoformat(),
-    }
-    await db.billing_payments.insert_one(dict(payment))
-    update = {"status": "active", "plan_id": plan["id"], "plan_slug": plan["slug"], "billing_cycle": cycle,
-              "current_period_start": period_start, "current_period_end": period_end, "trial_end": None,
-              "cancel_at_period_end": False, "cancelled_at": None, "updated_at": now_ts.isoformat()}
-    await db.subscriptions.update_one({"id": sub_id}, {"$set": update})
+    # Two saves at the same moment (a double click, or two staff) must not record the payment twice and add
+    # two paid periods. The first claims the subscription for a few seconds; the second is told to wait.
+    claim = await db.subscriptions.update_one(
+        {"id": sub_id, "$or": [{"payment_in_progress_until": {"$exists": False}}, {"payment_in_progress_until": {"$lt": now_ts.isoformat()}}]},
+        {"$set": {"payment_in_progress_until": (now_ts + timedelta(seconds=45)).isoformat()}})
+    if not claim.modified_count:
+        raise HTTPException(status_code=409, detail={"code": "PAYMENT_IN_PROGRESS", "message": "A payment for this subscription is being saved right now. Wait a few seconds, then check the payment list before trying again."})
+    try:
+        # The POS must accept the paid plan and date first; nothing is recorded if it does not.
+        await push_admin_plan_to_pos(sub["business_id"], "active", period_end, plan["slug"])
+        receipt = await next_receipt_number(now_ts)
+        payment = {
+            "id": uuid.uuid4().hex, "payment_id": receipt, "receipt_number": receipt, "source": "manual",
+            "business_id": sub["business_id"], "subscription_id": sub_id, "plan_id": plan["id"], "plan_slug": plan["slug"], "plan_name": plan.get("name"),
+            "billing_cycle": cycle, "amount": round(float(data.amount), 2), "currency": "INR", "status": "captured", "method": method,
+            "reference": reference or None, "paid_on": paid_at.isoformat(), "period_start": period_start, "period_end": period_end,
+            "note": data.note.strip() or None, "recorded_by": {"id": user["id"], "email": user["email"]}, "created_at": now_ts.isoformat(),
+        }
+        try:
+            await db.billing_payments.insert_one(dict(payment))
+        except DuplicateKeyError:
+            raise HTTPException(status_code=409, detail={"code": "DUPLICATE_REFERENCE", "message": f"A payment with reference {reference} is already recorded for this business."})
+        update = {"status": "active", "plan_id": plan["id"], "plan_slug": plan["slug"], "billing_cycle": cycle,
+                  "current_period_start": period_start, "current_period_end": period_end, "trial_end": None,
+                  "cancel_at_period_end": False, "cancelled_at": None, "updated_at": now_ts.isoformat()}
+        await db.subscriptions.update_one({"id": sub_id}, {"$set": update, "$unset": {"payment_in_progress_until": ""}})
+    except BaseException:
+        # Nothing was recorded: let the next attempt through straight away.
+        await db.subscriptions.update_one({"id": sub_id}, {"$unset": {"payment_in_progress_until": ""}})
+        raise
     await db.businesses.update_one({"id": sub["business_id"]}, {"$set": {"plan": plan["slug"]}})
     details = {"receipt_number": receipt, "amount": payment["amount"], "method": method, "reference": payment["reference"],
                "plan": plan["slug"], "billing_cycle": cycle, "period_end": period_end, "from_status": sub.get("status")}
@@ -2619,6 +2648,15 @@ def require_pos_resource_writable(config: dict):
 async def validate_pos_admin_business(user: dict, business_id: Optional[str]):
     await validate_business_access(user, business_id)
 
+async def validate_pos_admin_write(user: dict, business_id: Optional[str]):
+    """Changing a record needs owner or manager authority in that business, not merely somewhere: a person who
+    manages one restaurant can be plain staff at another."""
+    await validate_business_access(user, business_id)
+    if not is_platform_staff(user):
+        if not business_id:
+            raise HTTPException(status_code=403, detail="Insufficient permissions")
+        await require_business_management(user, business_id)
+
 async def require_pos_bridge_access(user: dict, business_id: Optional[str]):
     if is_platform_staff(user):
         require_platform_permission(user, 'pos.read')
@@ -2941,7 +2979,7 @@ async def create_pos_admin_record(resource: str, data: POSAdminRecord, request: 
     require_roles(user, "platform_admin", "business_owner", "manager")
     if POS_RESOURCE_MODULES.get(resource) and not data.business_id:
         raise HTTPException(status_code=400, detail="business_id is required")
-    await validate_pos_admin_business(user, data.business_id)
+    await validate_pos_admin_write(user, data.business_id)
     require_local_write(config, connected=await is_pos_connected_business(data.business_id))
     await require_business_module_enabled(data.business_id, POS_RESOURCE_MODULES.get(resource))
     now_ts = datetime.now(timezone.utc).isoformat()
@@ -2977,12 +3015,12 @@ async def update_pos_admin_record(resource: str, record_id: str, data: POSAdminR
     existing = await collection.find_one({"id": record_id}, {"_id": 0})
     if not existing:
         raise HTTPException(status_code=404, detail="POS admin record not found")
-    await validate_pos_admin_business(user, existing.get("business_id"))
+    await validate_pos_admin_write(user, existing.get("business_id"))
     require_local_write(config, existing, connected=await is_pos_connected_business(existing.get("business_id")))
     await require_business_module_enabled(existing.get("business_id"), POS_RESOURCE_MODULES.get(resource))
     update_data = {k: v for k, v in data.model_dump().items() if v is not None}
     if "business_id" in update_data:
-        await validate_pos_admin_business(user, update_data.get("business_id"))
+        await validate_pos_admin_write(user, update_data.get("business_id"))
         await require_business_module_enabled(update_data.get("business_id"), POS_RESOURCE_MODULES.get(resource))
     if "status" in update_data and update_data["status"] not in config["statuses"]:
         raise HTTPException(status_code=400, detail=f"Invalid status for {config['label']}")
@@ -3019,7 +3057,7 @@ async def delete_pos_admin_record(resource: str, record_id: str, request: Reques
     existing = await collection.find_one({"id": record_id}, {"_id": 0})
     if not existing:
         raise HTTPException(status_code=404, detail="POS admin record not found")
-    await validate_pos_admin_business(user, existing.get("business_id"))
+    await validate_pos_admin_write(user, existing.get("business_id"))
     require_local_write(config, existing, connected=await is_pos_connected_business(existing.get("business_id")))
     await require_business_module_enabled(existing.get("business_id"), POS_RESOURCE_MODULES.get(resource))
     await collection.delete_one({"id": record_id})
@@ -4090,7 +4128,7 @@ def require_pos_bridge_sync_key(request: Request):
         raise HTTPException(status_code=401, detail="Invalid POS bridge webhook key")
 
 async def get_pos_bridge_system_user() -> dict:
-    user = await db.users.find_one({"role": "platform_admin", "status": {"$ne": "disabled"}}, {"_id": 0, "password_hash": 0}, sort=[("created_at", 1)])
+    user = await db.users.find_one({"role": "platform_admin", "status": {"$nin": ["inactive", "disabled"]}}, {"_id": 0, "password_hash": 0}, sort=[("created_at", 1)])
     if user:
         return user
 
@@ -5203,6 +5241,12 @@ async def seed_data():
             await db.modules.update_one({"slug": mod["slug"]}, {"$setOnInsert": {**mod, "id": str(ObjectId()), "created_at": now}}, upsert=True)
         for plan_data in SEED_PLANS:
             await db.plans.update_one({"slug": plan_data["slug"]}, {"$setOnInsert": {**plan_data, "id": str(ObjectId()), "created_at": now, "updated_at": now}}, upsert=True)
+        if await db.users.count_documents({"role": "platform_admin"}):
+            # The first-run settings must never bring back an administrator once one exists. Otherwise changing
+            # that person's email (or ADMIN_EMAIL) would, at the next restart, create a second super admin
+            # with the original password and no two-step login.
+            logger.info("A platform administrator already exists; not creating one from ADMIN_EMAIL")
+            return
         await db.users.insert_one({"id": str(ObjectId()), "email": admin_email, "password_hash": hash_password(configured_password), "name": "Platform Admin", "role": "platform_admin", "business_ids": [], "status": "active", "created_at": now, "updated_at": now})
         logger.info("Reference catalog and platform administrator initialized")
         return
@@ -5452,6 +5496,14 @@ async def run_startup_maintenance():
     await ensure_index(db.users, "id", unique=True)
     await ensure_index(db.user_mfa, "user_id", unique=True)
     await ensure_index(db.login_attempts, "updated_at", expireAfterSeconds=86400)
+    await ensure_index(db.password_resets, "token_hash")
+    await ensure_index(db.password_resets, [("ip", 1), ("created_at", -1)])
+    await ensure_index(db.password_resets, [("user_id", 1), ("created_at", -1)])
+    await ensure_index(db.password_resets, "created_at")
+    await ensure_index(db.users, "business_ids")
+    # One payment reference can be recorded once per business, even if "Save" is pressed twice at the same moment.
+    await ensure_index(db.billing_payments, [("business_id", 1), ("reference", 1)], unique=True,
+                       partialFilterExpression={"reference": {"$type": "string"}}, name="one_reference_per_business")
     await ensure_index(db.clients, "id", unique=True)
     await ensure_index(db.clients, "email")
     await ensure_index(db.clients, "business_ids")
@@ -5529,13 +5581,25 @@ async def run_startup_maintenance():
         logger.info("Database indexes created")
 
 BACKGROUND_TASKS: set = set()
+BACKGROUND_STOPPING: list = []  # non-empty once shutdown has begun
 
 
-def start_background(coro) -> asyncio.Task:
+def start_background(coro, *, runs_forever: bool = True) -> asyncio.Task:
     """Start a long-running worker and keep a reference, so it is not garbage-collected and can be stopped cleanly."""
     task = asyncio.create_task(coro)
+    name = getattr(coro, "__qualname__", "background worker")
     BACKGROUND_TASKS.add(task)
-    task.add_done_callback(BACKGROUND_TASKS.discard)
+
+    def finished(done: asyncio.Task):
+        BACKGROUND_TASKS.discard(done)
+        if BACKGROUND_STOPPING or (not runs_forever and not done.cancelled() and not done.exception()):
+            return
+        # These workers are meant to run for as long as the server does. One that stops means sync, backups
+        # or alerts have silently stopped, so it is reported (and reaches Sentry) instead of going unnoticed.
+        reason = "was cancelled" if done.cancelled() else f"stopped: {done.exception()!r}" if done.exception() else "returned"
+        logger.error("Background worker %s %s; restart the server to bring it back", name, reason)
+
+    task.add_done_callback(finished)
     return task
 
 
@@ -5555,7 +5619,7 @@ async def startup():
         except Exception as exc:
             logger.exception("Startup maintenance failed after API boot: %s", exc)
 
-    start_background(maintenance_task())
+    start_background(maintenance_task(), runs_forever=False)
     if POS_PROVISIONING_WORKER_ENABLED:
         start_background(pos_provisioning_worker())
     start_background(pos_sync_worker.run_forever())
@@ -5566,6 +5630,7 @@ async def startup():
     start_background(pos_entitlement_reconciliation_worker())
     start_background(backups.worker(db, logger))
     start_background(uptime_watch.worker(db, logger))
+    start_background(housekeeping.worker(db, logger))
     start_background(pos_profile_updates.worker.run_forever())
     start_background(pos_product_commands.worker.run_forever())
     start_background(pos_product_commands.recover_forever())
@@ -5611,12 +5676,24 @@ def csrf_rejected(request: Request) -> bool:
         return False
     return request.headers.get("x-requested-with", "").lower() != "xmlhttprequest"
 
+# Unauthenticated routes where every request costs a password hash, an email or a database write.
+AUTH_LIMITED_PATHS = {"/api/auth/login", "/api/auth/register", "/api/auth/forgot-password", "/api/auth/reset-password", "/api/auth/mfa/verify"}
+# Per visitor (as the website reports them), and a much higher ceiling per network address that cannot be
+# forged, which catches requests sent straight to the server address with a made-up visitor address.
+AUTH_SOURCE_LIMITER = SlidingWindowLimiter(int(os.environ.get("AUTH_REQUESTS_PER_MINUTE_PER_SOURCE", "30")))
+AUTH_NETWORK_LIMITER = SlidingWindowLimiter(int(os.environ.get("AUTH_REQUESTS_PER_MINUTE_PER_NETWORK", "240")))
+
 @app.middleware("http")
 async def request_hygiene(request: Request, call_next):
     request_id = request.headers.get("x-request-id") or uuid.uuid4().hex
     request_id = re.sub(r"[^A-Za-z0-9._-]", "", request_id)[:64] or uuid.uuid4().hex
     if csrf_rejected(request):
         return Response(status_code=403, content='{"detail":"Missing CSRF header"}', media_type="application/json", headers={"X-Request-ID": request_id})
+    if request.method == "POST" and request.url.path in AUTH_LIMITED_PATHS:
+        wait = AUTH_SOURCE_LIMITER.retry_after(client_ip_for(request)) or AUTH_NETWORK_LIMITER.retry_after(network_key_for(request))
+        if wait:
+            return Response(status_code=429, content='{"detail":"Too many attempts. Wait a minute and try again."}',
+                            media_type="application/json", headers={"X-Request-ID": request_id, "Retry-After": str(wait)})
     declared = request.headers.get("content-length")
     if declared and declared.isdigit() and int(declared) > MAX_REQUEST_BYTES:
         return Response(status_code=413, content='{"detail":"Request body too large"}', media_type="application/json", headers={"X-Request-ID": request_id})
@@ -5730,6 +5807,7 @@ app.add_middleware(
 async def shutdown_db_client():
     # Stop the background workers before closing the database; otherwise each update logs
     # "Cannot use MongoClient after close" errors from workers still running on the old copy.
+    BACKGROUND_STOPPING.append(True)
     for task in BACKGROUND_TASKS:
         task.cancel()
     if BACKGROUND_TASKS:

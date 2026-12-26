@@ -9,13 +9,14 @@ class BaseModel(SchemaModel):
 
 
 class LoginRequest(BaseModel):
-    email: str
-    password: str
+    # Length limits: without them one request could store megabytes in the failed-sign-in records.
+    email: str = Field(max_length=254)
+    password: str = Field(max_length=200)
 
 class RegisterRequest(BaseModel):
-    email: str
-    password: str
-    name: str
+    email: str = Field(max_length=254)
+    password: str = Field(max_length=200)
+    name: str = Field(max_length=120)
 
 class BusinessCreate(BaseModel):
     name: str

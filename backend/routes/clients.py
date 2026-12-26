@@ -10,11 +10,14 @@ from typing import Optional
 from core.audit import create_audit_log
 from core.database import db
 from core.models import ClientCreate, ClientUpdate
-from core.security import get_current_user
+from core.security import get_current_user, require_platform_permission
 
 client_router = APIRouter(prefix="/clients", tags=["clients"])
 
 CLIENT_STATUSES = ["active", "trial", "suspended", "inactive"]
+
+# Owner contacts are Taskoora's own customer records (with internal notes). Restaurant logins never see or
+# change them; the screen is in the staff-only part of the menu.
 
 async def hydrate_client_businesses(client_doc: dict) -> dict:
     business_ids = client_doc.get("business_ids") or []
@@ -47,6 +50,7 @@ async def validate_client_business_ids(user: dict, business_ids: list[str]):
 @client_router.get("")
 async def list_clients(request: Request, business_id: Optional[str] = Query(None), status: Optional[str] = Query(None), search: Optional[str] = Query(None)):
     user = await get_current_user(request)
+    require_platform_permission(user, "businesses.read")
     query = {}
     if business_id:
         await validate_client_business_ids(user, [business_id])
@@ -67,8 +71,7 @@ async def list_clients(request: Request, business_id: Optional[str] = Query(None
 @client_router.post("")
 async def create_client(data: ClientCreate, request: Request):
     user = await get_current_user(request)
-    if user["role"] not in ["platform_admin", "business_owner", "manager"]:
-        raise HTTPException(status_code=403, detail="Insufficient permissions")
+    require_platform_permission(user, "businesses.write")
     status = (data.status or "active").lower()
     if status not in CLIENT_STATUSES:
         raise HTTPException(status_code=400, detail=f"status must be one of: {', '.join(CLIENT_STATUSES)}")
@@ -97,8 +100,7 @@ async def create_client(data: ClientCreate, request: Request):
 @client_router.put("/{client_id}")
 async def update_client(client_id: str, data: ClientUpdate, request: Request):
     user = await get_current_user(request)
-    if user["role"] not in ["platform_admin", "business_owner", "manager"]:
-        raise HTTPException(status_code=403, detail="Insufficient permissions")
+    require_platform_permission(user, "businesses.write")
     existing = await db.clients.find_one({"id": client_id}, {"_id": 0})
     if not existing:
         raise HTTPException(status_code=404, detail="Client not found")
@@ -127,8 +129,7 @@ async def update_client(client_id: str, data: ClientUpdate, request: Request):
 @client_router.delete("/{client_id}")
 async def delete_client(client_id: str, request: Request):
     user = await get_current_user(request)
-    if user["role"] not in ["platform_admin", "business_owner"]:
-        raise HTTPException(status_code=403, detail="Insufficient permissions")
+    require_platform_permission(user, "businesses.write")
     existing = await db.clients.find_one({"id": client_id}, {"_id": 0})
     if not existing:
         raise HTTPException(status_code=404, detail="Client not found")

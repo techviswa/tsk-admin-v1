@@ -1,8 +1,10 @@
 """Passwords, tokens, cookies, the signed-in user and access checks."""
 
+import asyncio
 import bcrypt
 import jwt as pyjwt
 import os
+from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta, timezone
 from fastapi import HTTPException, Request, Response
 from platform_rbac import can_assign_role, has_platform_permission, is_platform_staff
@@ -16,6 +18,14 @@ def hash_password(password: str) -> str:
 
 def verify_password(plain: str, hashed: str) -> bool:
     return bcrypt.checkpw(plain.encode("utf-8"), hashed.encode("utf-8"))
+
+# Checking or making a password hash takes about a quarter of a second of pure computing. Done directly in a
+# request it would stop the server answering anyone else for that time, so a burst of sign-in attempts could
+# freeze the whole console. A small separate pool keeps that work off the main loop and caps how much runs at once.
+_PASSWORD_POOL = ThreadPoolExecutor(max_workers=4, thread_name_prefix="password")
+
+async def off_loop(function, *args):
+    return await asyncio.get_running_loop().run_in_executor(_PASSWORD_POOL, function, *args)
 
 def create_access_token(user_id: str, email: str, token_version: int = 0) -> str:
     payload = {"sub": user_id, "email": email, "tv": token_version, "exp": datetime.now(timezone.utc) + timedelta(hours=1), "type": "access"}
@@ -66,11 +76,27 @@ def self_registration_enabled() -> bool:
         return flag.strip().lower() == "true"
     return not PRODUCTION_CONFIG_STATUS.get("production", False)
 
-def client_ip_for(request: Request) -> str:
+def _forwarded_chain(request: Request) -> list:
     default_trust = "true" if PRODUCTION_CONFIG_STATUS.get("production") else "false"
-    forwarded = request.headers.get("x-forwarded-for", "")
-    if forwarded and os.environ.get("TRUST_PROXY_HEADERS", default_trust).lower() == "true":
-        return forwarded.split(",")[0].strip()
+    if os.environ.get("TRUST_PROXY_HEADERS", default_trust).lower() != "true":
+        return []
+    return [part.strip()[:64] for part in request.headers.get("x-forwarded-for", "").split(",") if part.strip()]
+
+def client_ip_for(request: Request) -> str:
+    """The visitor's address as the website reports it (first entry). Correct for everyone using
+    admin.taskoora.com, but a request sent straight to the server address can put anything here, so limits
+    that must not be dodged also use network_key_for()."""
+    chain = _forwarded_chain(request)
+    if chain:
+        return chain[0]
+    return request.client.host if request.client else "unknown"
+
+def network_key_for(request: Request) -> str:
+    """The address our own hosting added last. It cannot be forged by the sender. Many visitors can share it
+    (everyone arriving through the website does), so it only suits generous ceilings."""
+    chain = _forwarded_chain(request)
+    if chain:
+        return chain[-1]
     return request.client.host if request.client else "unknown"
 
 async def get_current_user(request: Request) -> dict:

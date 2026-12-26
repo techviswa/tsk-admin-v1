@@ -21,7 +21,8 @@ from core.audit import create_audit_log
 from core.config import JWT_ALGORITHM, JWT_SECRET, logger
 from core.database import db
 from core.models import BaseModel, LoginRequest, RegisterRequest
-from core.security import DUMMY_PASSWORD_HASH, client_ip_for, cookie_policy, create_access_token, create_mfa_token, create_refresh_token, get_current_user, hash_password, platform_mfa_required, self_registration_enabled, session_body, set_auth_cookies, verify_password
+from pydantic import Field
+from core.security import DUMMY_PASSWORD_HASH, client_ip_for, cookie_policy, create_access_token, create_mfa_token, create_refresh_token, get_current_user, hash_password, off_loop, platform_mfa_required, self_registration_enabled, session_body, set_auth_cookies, verify_password
 
 auth_router = APIRouter(prefix="/auth", tags=["auth"])
 
@@ -38,12 +39,17 @@ async def login(req: LoginRequest, request: Request, response: Response):
         logger.error("Database unavailable during login: %s", exc)
         raise HTTPException(status_code=503, detail="Database is offline. Start MongoDB and try again.")
     # Always run a bcrypt comparison so unknown emails are not distinguishable by timing.
-    password_ok = verify_password(req.password, user["password_hash"] if user else DUMMY_PASSWORD_HASH)
+    password_ok = await off_loop(verify_password, req.password, user["password_hash"] if user else DUMMY_PASSWORD_HASH)
     if not user or not password_ok:
         try:
-            await record_failed_attempt(db.login_attempts, email, client_ip)
+            locked_now = await record_failed_attempt(db.login_attempts, email, client_ip)
             if user:
                 await create_audit_log(None, user["id"], email, "login_failed", "auth", None, {"ip": client_ip})
+                if locked_now:
+                    # Someone is guessing this account's password from many places. Sign-in is paused for
+                    # everyone for 15 minutes; the owner is told, and a reset link lets them back in at once.
+                    await create_audit_log(None, user["id"], email, "account_locked", "auth", None, {"ip": client_ip})
+                    send_security_notice(email, user.get("name"), "account_locked")
         except PyMongoError as exc:
             logger.warning("Could not record failed login: %s", exc)
         raise HTTPException(status_code=401, detail="Invalid email or password")
@@ -88,7 +94,7 @@ async def register(req: RegisterRequest, response: Response):
     if await db.users.find_one({"email": email}):
         raise HTTPException(status_code=400, detail="Email already registered")
     user_id = str(ObjectId())
-    doc = {"id": user_id, "email": email, "password_hash": hash_password(req.password), "name": req.name, "role": "business_owner", "business_ids": [], "status": "active", "created_at": datetime.now(timezone.utc).isoformat(), "updated_at": datetime.now(timezone.utc).isoformat()}
+    doc = {"id": user_id, "email": email, "password_hash": await off_loop(hash_password, req.password), "name": req.name, "role": "business_owner", "business_ids": [], "status": "active", "created_at": datetime.now(timezone.utc).isoformat(), "updated_at": datetime.now(timezone.utc).isoformat()}
     await db.users.insert_one(doc)
     access = create_access_token(user_id, email)
     refresh = create_refresh_token(user_id)
@@ -113,7 +119,12 @@ async def logout(request: Request, response: Response):
     if token:
         try:
             payload = pyjwt.decode(token, JWT_SECRET, algorithms=[JWT_ALGORITHM], options={"verify_exp": False})
-            await db.users.update_one({"id": payload.get("sub")}, [{"$set": {"token_version": {"$add": [{"$ifNull": ["$token_version", 0]}, 1]}}}])
+            # Only a session token of the current version signs the account out everywhere. Otherwise a
+            # half-finished sign-in (password known, no second step) or an old token could keep signing someone out.
+            if payload.get("type") in ("access", "refresh") and isinstance(payload.get("sub"), str):
+                current = {"$ifNull": ["$token_version", 0]}
+                await db.users.update_one({"id": payload["sub"], "$expr": {"$eq": [current, int(payload.get("tv") or 0)]}},
+                                          [{"$set": {"token_version": {"$add": [current, 1]}}}])
         except (pyjwt.InvalidTokenError, PyMongoError) as exc:
             logger.warning("Logout could not revoke tokens: %s", exc)
     secure_cookie, same_site = cookie_policy()
@@ -153,18 +164,18 @@ async def refresh_token(request: Request, response: Response):
         raise HTTPException(status_code=401, detail="Invalid refresh token")
 
 class MfaVerifyRequest(BaseModel):
-    mfa_token: str
-    code: str
+    mfa_token: str = Field(max_length=2000)
+    code: str = Field(max_length=64)
 
 class MfaCode(BaseModel):
-    code: str
+    code: str = Field(max_length=64)
 
 class MfaDisable(BaseModel):
-    password: str
-    code: str
+    password: str = Field(max_length=200)
+    code: str = Field(max_length=64)
 
 class MfaReset(BaseModel):
-    reason: str
+    reason: str = Field(max_length=500)
 
 SECURITY_NOTICES = {
     "mfa_enabled": ("Two-step login is now on", "Two-step login was turned on for your Taskoora account. From now on you need your authenticator app to sign in."),
@@ -172,6 +183,7 @@ SECURITY_NOTICES = {
     "mfa_reset": ("Two-step login was reset", "A Taskoora administrator reset two-step login on your account, for example after a lost phone. You were signed out everywhere; set it up again on the Account security page."),
     "recovery_codes_renewed": ("New recovery codes were made", "New recovery codes were made for your Taskoora account. The old ones no longer work."),
     "password_changed": ("Your password was changed", "The password for your Taskoora account was changed, and other devices were signed out."),
+    "account_locked": ("Sign-in to your account is paused for 15 minutes", "There were many wrong password attempts on your Taskoora account, so sign-in is paused for 15 minutes. Your password has not been guessed. If you need to get in sooner, use \"Forgot password?\" on the sign-in page: the emailed link works straight away."),
     "password_reset": ("Your password was reset", "The password for your Taskoora account was reset with an email link, and every device was signed out."),
 }
 
@@ -300,8 +312,12 @@ async def mfa_disable(req: MfaDisable, request: Request):
     user = await get_current_user(request)
     if is_platform_staff(user) and platform_mfa_required():
         raise HTTPException(status_code=403, detail="Two-factor authentication is mandatory for platform staff")
+    # Without this check a stolen session could guess the password here without limit.
+    wait = await lockout_seconds_remaining(db.login_attempts, user["email"], client_ip_for(request))
+    if wait:
+        raise HTTPException(status_code=429, detail=f"Too many attempts. Try again in {max(1, wait // 60)} minutes.")
     stored = await db.users.find_one({"id": user["id"]}, {"_id": 0, "password_hash": 1})
-    if not stored or not verify_password(req.password, stored["password_hash"]) or not await _check_second_factor(user["id"], req.code):
+    if not stored or not await off_loop(verify_password, req.password, stored["password_hash"]) or not await _check_second_factor(user["id"], req.code):
         await record_failed_attempt(db.login_attempts, user["email"], client_ip_for(request))
         raise HTTPException(status_code=401, detail="Password or verification code is incorrect")
     await db.user_mfa.delete_one({"user_id": user["id"]})
@@ -330,17 +346,17 @@ FORGOT_REPLY = {"message": "If that email belongs to an account, a reset link is
 
 
 class ForgotPasswordRequest(BaseModel):
-    email: str
+    email: str = Field(max_length=254)
 
 
 class ResetPasswordRequest(BaseModel):
-    token: str
-    password: str
+    token: str = Field(max_length=200)
+    password: str = Field(max_length=200)
 
 
 class ChangePasswordRequest(BaseModel):
-    current_password: str
-    new_password: str
+    current_password: str = Field(max_length=200)
+    new_password: str = Field(max_length=200)
 
 
 def _token_hash(token: str) -> str:
@@ -388,7 +404,7 @@ async def forgot_password(req: ForgotPasswordRequest, request: Request):
     if await db.password_resets.count_documents({"ip": client_ip, "created_at": {"$gte": hour_ago}}) >= RESET_LIMIT_PER_IP_PER_HOUR:
         return FORGOT_REPLY
     user = await db.users.find_one({"email": email}, {"_id": 0, "id": 1, "name": 1, "email": 1, "status": 1})
-    if not user or user.get("status") == "disabled":
+    if not user or user.get("status", "active") != "active":  # switched off on either the Team or the Users screen
         await db.password_resets.insert_one({"id": str(ObjectId()), "user_id": None, "ip": client_ip, "created_at": now.isoformat(), "used_at": now.isoformat()})
         return FORGOT_REPLY
     if await db.password_resets.count_documents({"user_id": user["id"], "created_at": {"$gte": hour_ago}}) >= RESET_LIMIT_PER_EMAIL_PER_HOUR:
@@ -398,8 +414,10 @@ async def forgot_password(req: ForgotPasswordRequest, request: Request):
         "id": str(ObjectId()), "user_id": user["id"], "token_hash": _token_hash(token), "ip": client_ip,
         "created_at": now.isoformat(), "expires_at": (now + timedelta(minutes=RESET_TTL_MINUTES)).isoformat(), "used_at": None})
     subject, text, html = reset_email(user.get("name", ""), f"{app_url()}/reset-password?token={token}")
-    await email_service.send(user["email"], subject, text, html)
     await create_audit_log(None, user["id"], user["email"], "password_reset_requested", "auth", user["id"], {"ip": client_ip})
+    # Sent in the background: waiting for the mail server here would make the reply slower for real accounts
+    # than for unknown emails, which would reveal who has an account.
+    email_service.send_later(user["email"], subject, text, html)
     return FORGOT_REPLY
 
 
@@ -410,7 +428,7 @@ async def reset_password(req: ResetPasswordRequest, request: Request):
     if not record or not record.get("user_id") or record.get("expires_at", "") < now.isoformat():
         raise HTTPException(status_code=400, detail="This reset link has expired or was already used. Ask for a new one.")
     user = await db.users.find_one({"id": record["user_id"]}, {"_id": 0, "id": 1, "email": 1, "name": 1, "status": 1})
-    if not user or user.get("status") == "disabled":
+    if not user or user.get("status", "active") != "active":  # switched off on either the Team or the Users screen
         raise HTTPException(status_code=400, detail="This reset link has expired or was already used. Ask for a new one.")
     problem = password_problem(req.password, user["email"])
     if problem:
@@ -420,7 +438,7 @@ async def reset_password(req: ResetPasswordRequest, request: Request):
         raise HTTPException(status_code=400, detail="This reset link has expired or was already used. Ask for a new one.")
     # A plain update, not a pipeline: in a pipeline a bcrypt hash ("$2b$...") is read as a field name and lost.
     await db.users.update_one({"id": user["id"]}, {
-        "$set": {"password_hash": hash_password(req.password), "updated_at": now.isoformat(), "password_changed_at": now.isoformat()},
+        "$set": {"password_hash": await off_loop(hash_password, req.password), "updated_at": now.isoformat(), "password_changed_at": now.isoformat()},
         "$inc": {"token_version": 1}})
     await db.password_resets.update_many({"user_id": user["id"], "used_at": None}, {"$set": {"used_at": now.isoformat()}})
     await clear_failed_attempts(db.login_attempts, user["email"], client_ip_for(request))
@@ -438,18 +456,20 @@ async def change_password(req: ChangePasswordRequest, request: Request, response
     if wait:
         raise HTTPException(status_code=429, detail=f"Too many attempts. Try again in {max(1, wait // 60)} minutes.")
     stored = await db.users.find_one({"id": user["id"]}, {"_id": 0, "password_hash": 1})
-    if not stored or not verify_password(req.current_password, stored["password_hash"]):
+    if not stored or not await off_loop(verify_password, req.current_password, stored["password_hash"]):
         await record_failed_attempt(db.login_attempts, user["email"], client_ip)
         raise HTTPException(status_code=400, detail="Your current password is incorrect")
     problem = password_problem(req.new_password, user["email"])
     if problem:
         raise HTTPException(status_code=400, detail=problem)
-    if verify_password(req.new_password, stored["password_hash"]):
+    if await off_loop(verify_password, req.new_password, stored["password_hash"]):
         raise HTTPException(status_code=400, detail="Choose a password different from your current one")
     now = datetime.now(timezone.utc).isoformat()
     await db.users.update_one({"id": user["id"]}, {
-        "$set": {"password_hash": hash_password(req.new_password), "updated_at": now, "password_changed_at": now},
+        "$set": {"password_hash": await off_loop(hash_password, req.new_password), "updated_at": now, "password_changed_at": now},
         "$inc": {"token_version": 1}})
+    # A reset link asked for before this change must not be able to undo it.
+    await db.password_resets.update_many({"user_id": user["id"], "used_at": None}, {"$set": {"used_at": now}})
     fresh = await db.users.find_one({"id": user["id"]}, {"_id": 0, "token_version": 1})
     token_version = (fresh or {}).get("token_version", 0)
     # Other devices are signed out; this one gets new tokens so the person stays signed in here.
