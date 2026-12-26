@@ -162,7 +162,9 @@ async def get_business_entitlements(business_id: str) -> dict:
     limits = {}
     modules_allowed = set()
     sources = {"plan": [], "addons": [], "overrides": []}
-    subscription_active = bool(sub and sub.get("status") in ["trial", "trialing", "active", "renewal", "past_due"])
+    # "pending_payment": the POS is closed until the first payment, but the restaurant must still be set up
+    # (staff, outlets, menu) in the admin panel, so its plan's features count here.
+    subscription_active = bool(sub and sub.get("status") in ["trial", "trialing", "active", "renewal", "past_due", "pending_payment"])
 
     if plan and subscription_active:
         plan_rows = await db.plan_entitlements.find({"plan_id": plan["id"], "enabled": True}, {"_id": 0}).to_list(500)
@@ -249,9 +251,13 @@ async def has_feature(business_id: str, feature_code: str) -> bool:
 async def require_feature(business_id: Optional[str], feature_code: Optional[str]):
     if not business_id or not feature_code:
         return
-    if not await has_feature(business_id, feature_code):
-        _, plan = await get_business_plan(business_id)
-        raise_entitlement_error("FEATURE_NOT_INCLUDED", feature=feature_code, currentPlan=(plan or {}).get("code") or (plan or {}).get("slug"))
+    entitlements = await get_business_entitlements(business_id)
+    if not entitlements["features"].get(feature_code):
+        sub, plan = entitlements.get("subscription"), entitlements.get("plan")
+        if sub and not entitlements.get("subscription_active"):
+            # The plan may well include this; it is the subscription that has ended. Saying "bigger plan" would mislead.
+            raise_entitlement_error("SUBSCRIPTION_INACTIVE", feature=feature_code, subscriptionStatus=sub.get("status"))
+        raise_entitlement_error("FEATURE_NOT_INCLUDED", feature=feature_code, currentPlan=(plan or {}).get("name") or (plan or {}).get("slug"))
 
 async def get_limit(business_id: str, limit_code: str):
     entitlements = await get_business_entitlements(business_id)

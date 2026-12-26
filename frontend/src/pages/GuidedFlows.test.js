@@ -78,6 +78,7 @@ test('the wizard will not move on until a step is complete, then creates busines
   expect(element.textContent).toContain('Business name');
   await type(element.querySelector('#nb-name'), 'Dosa Hut');
   await click(button('Continue'));
+  await click(button('Continue'));
   await type(element.querySelector('#nb-owner'), 'Ravi');
   await type(element.querySelector('#nb-email'), 'ravi@dosahut.in');
   await type(element.querySelector('#nb-pass'), 'short');
@@ -104,6 +105,7 @@ test('with pay before access, the wizard says the POS stays closed and offers a 
   await act(async () => root.render(<NewBusinessWizard />));
   await type(element.querySelector('#nb-name'), 'Dosa Hut');
   await click(button('Continue'));
+  await click(button('Continue'));
   await type(element.querySelector('#nb-owner'), 'Ravi');
   await type(element.querySelector('#nb-email'), 'ravi@dosahut.in');
   await type(element.querySelector('#nb-pass'), 'dosahut2026');
@@ -115,10 +117,54 @@ test('with pay before access, the wizard says the POS stays closed and offers a 
   expect(element.querySelector('[data-testid="new-business-review"]').textContent).toContain('trial, ₹9 to start');
   await click(button('Create Dosa Hut'));
   expect(element.textContent).toContain('The POS stays closed until ₹9 is received');
-  expect(button('Record a payment received')).toBeTruthy();
-  await click(button('Create payment link'));
+  expect(button('Record a payment')).toBeTruthy();
+  expect(button('Give access without payment')).toBeTruthy();
+  await click(button('Send a payment link'));
   expect(api.post).toHaveBeenCalledWith('/billing/checkout', { business_id: 'new1', plan_slug: 'starter', billing_cycle: 'monthly' });
-  expect(element.querySelector('[data-testid="wizard-payment-link-url"]').textContent).toContain('https://rzp.io/rzp/first');
+  expect(element.querySelector('[data-testid="open-access-link-url"]').textContent).toContain('https://rzp.io/rzp/first');
+});
+
+test('the wizard asks for shop details, checks them, and sends what was filled in', async () => {
+  api.get.mockImplementation(url => Promise.resolve({ data: url === '/plans'
+    ? [{ id: 'p1', name: 'Starter', slug: 'starter', pricing: { monthly: 999 }, trial_days: 14, pos_plan: 'starter' }]
+    : { pos_provisioning_status: 'pending' } }));
+  api.post.mockImplementation(url => Promise.resolve({ data: url === '/businesses' ? { id: 'new1', name: 'Dosa Hut' } : {} }));
+  await act(async () => root.render(<NewBusinessWizard />));
+  await type(element.querySelector('#nb-name'), 'Dosa Hut');
+  await click(button('Continue'));
+  expect(element.querySelector('[data-testid="shop-details-fields"]')).not.toBeNull();
+  await type(element.querySelector('#nb-shop-phone'), '98765 43210');
+  await type(element.querySelector('#nb-shop-address'), '1 Main Road, Hyderabad');
+  await type(element.querySelector('#nb-shop-gst'), 'WRONG');
+  await click(button('Continue'));
+  expect(element.querySelector('[data-testid="shop-details-problem"]').textContent).toContain('15 characters');
+  expect(element.querySelector('#nb-owner')).toBeNull();
+  await type(element.querySelector('#nb-shop-gst'), '36abcde1234f1z5');
+  await click(button('Continue'));
+  await type(element.querySelector('#nb-owner'), 'Ravi');
+  await type(element.querySelector('#nb-email'), 'ravi@dosahut.in');
+  await type(element.querySelector('#nb-pass'), 'dosahut2026');
+  await click(button('Continue'));
+  await click(button('Continue'));
+  expect(element.querySelector('[data-testid="new-business-review"]').textContent).toContain('98765 43210');
+  await click(button('Create Dosa Hut'));
+  expect(api.post).toHaveBeenCalledWith('/businesses', expect.objectContaining({
+    shop_details: { phone: '98765 43210', address: '1 Main Road, Hyderabad', gst: '36abcde1234f1z5' } }));
+});
+
+test('free access needs a reason, then opens the POS without recording money', async () => {
+  const { FreeAccessDialog } = require('@/components/subscriptions/OpenAccess');
+  const saved = jest.fn();
+  api.post.mockResolvedValue({ data: { status: 'trial', trial_end: '2027-01-09T00:00:00+00:00' } });
+  const sub = { id: 's9', business_id: 'b1', business_name: 'Dosa Hut', plan_id: 'p1', status: 'pending_payment', awaiting_payment: { kind: 'trial', amount: 9 } };
+  await act(async () => root.render(<FreeAccessDialog sub={sub} plans={[{ id: 'p1', name: 'Starter', slug: 'starter', trial_days: 14 }]} onClose={jest.fn()} onSaved={saved} />));
+  const open = () => [...document.body.querySelectorAll('button')].find(b => b.textContent.includes('Open the POS for free'));
+  expect(open().disabled).toBe(true);
+  await type(document.body.querySelector('#free-reason'), 'Launch partner');
+  expect(open().disabled).toBe(false);
+  await click(open());
+  expect(api.post).toHaveBeenCalledWith('/subscriptions/s9/grant-access', { kind: 'trial', days: 14, reason: 'Launch partner' });
+  expect(saved).toHaveBeenCalled();
 });
 
 test('changing a plan shows gains and losses before anything is saved', async () => {
@@ -166,6 +212,7 @@ test('an owner email that belongs to someone else is checked before moving on', 
   api.post.mockResolvedValue({ data: { id: 'new1' } });
   await act(async () => root.render(<NewBusinessWizard />));
   await type(element.querySelector('#nb-name'), 'Dosa Hut');
+  await click(button('Continue'));
   await click(button('Continue'));
   await type(element.querySelector('#nb-owner'), 'Ravi');
   await type(element.querySelector('#nb-email'), 'ravi@dosahut.in');

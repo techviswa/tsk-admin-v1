@@ -51,6 +51,7 @@ import subscription_dates
 import backups
 import pos_password_check
 import access_policy
+import shop_details
 import uptime_watch
 import billing_emails
 import email_service
@@ -84,6 +85,8 @@ from core.models import (
     BusinessProvisionRequest,
     BusinessUpdate,
     EntitlementOverrideCreate,
+    FreeAccessGrant,
+    ShopDetails,
     LimitOverrideCreate,
     OutletCreate,
     OutletUpdate,
@@ -568,6 +571,7 @@ async def run_pos_provisioning_job(job: dict):
         if not result.get("configured"):
             raise HTTPException(status_code=503, detail="This AdminCore is not connected to a POS yet")
         await push_access_state_after_provisioning(business_id)
+        await apply_pending_shop_details(business_id)
         await db.pos_provisioning_jobs.update_one(
             job_filter,
             {"$set": {"status": "synced", "current_step": "complete", "result": result, "owner_password": "", "finished_at": datetime.now(timezone.utc).isoformat(), "updated_at": datetime.now(timezone.utc).isoformat()},
@@ -793,7 +797,18 @@ async def list_businesses(request: Request):
     for business in businesses:
         if business.get('pos_external_id') and business.get('pos_tenant_id'):
             await enqueue_pos_read_snapshot('businesses', business['id'])
-    return sanitize_business_docs(businesses)
+    # Whether the POS is open depends on the subscription, so the list says so (a business can be "active"
+    # here while its POS is still closed, waiting for the first payment).
+    subs = await db.subscriptions.find({"business_id": {"$in": [b["id"] for b in businesses]}},
+                                       {"_id": 0, "id": 1, "business_id": 1, "status": 1, "awaiting_payment": 1, "trial_end": 1, "current_period_end": 1}).to_list(200)
+    by_business = {sub["business_id"]: sub for sub in subs}
+    result = sanitize_business_docs(businesses)
+    for business in result:
+        sub = by_business.get(business["id"]) or {}
+        business["subscription_id"] = sub.get("id")
+        business["subscription_status"] = sub.get("status")
+        business["awaiting_payment"] = sub.get("awaiting_payment")
+    return result
 
 @business_router.post("")
 async def create_business(data: BusinessCreate, request: Request):
@@ -807,6 +822,7 @@ async def create_business(data: BusinessCreate, request: Request):
     if data.plan != "starter" and not has_platform_permission(user, "subscriptions.write"):
         raise HTTPException(status_code=403, detail="Plans are assigned by Taskoora. New businesses start on the starter plan.")
     await enforce_business_count_limit(user)
+    pending_shop_details = shop_details_payload(data.shop_details)
     owner_email = (data.owner_email or "").strip().lower()
     owner_name = (data.owner_name or "").strip()
     owner_password = data.owner_password or ""
@@ -847,6 +863,8 @@ async def create_business(data: BusinessCreate, request: Request):
         "created_at": now_ts,
         "updated_at": now_ts,
     }
+    if pending_shop_details:
+        doc["pending_shop_details"] = pending_shop_details
     await db.businesses.insert_one(doc)
     if not is_platform_staff(user):
         await db.users.update_one({"id": user["id"]}, {"$addToSet": {"business_ids": biz_id}})
@@ -900,6 +918,60 @@ async def create_business(data: BusinessCreate, request: Request):
         "pos_provisioned": False,
         "pos_provisioning_job": pos_job,
     }
+
+POS_PROFILE_FIELDS = {'shopName', 'gst', 'address', 'phone', 'taxRate', 'footer', 'receiptOfferTitle', 'receiptOfferMessage', 'currency',
+                      'paymentMethods', 'business_id', 'tenant_id', 'updated_at', 'persisted', 'gstScheme', 'legalName', 'fssai'}
+
+def shop_details_payload(details) -> dict:
+    """The POS bridge fields for the shop details staff filled in, checked. Empty when nothing was filled in."""
+    if details is None:
+        return {}
+    try:
+        return shop_details.clean(details.model_dump() if hasattr(details, "model_dump") else details)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+
+async def send_shop_details_to_pos(business: dict, payload: dict) -> dict:
+    """Save shop details in the POS, which owns them, and keep the copy the POS returns."""
+    headers = await pos_headers_for_admin_business(business["id"])
+    endpoint = f"admincore/business-profile/{business['pos_external_id']}"
+    current = await pos_core_session_request('GET', endpoint, params={'tenant_id': business.get('pos_tenant_id')}, extra_headers=headers, use_login=False)
+    current = current.get('data', current)
+    result = await pos_core_session_request('PUT', endpoint, extra_headers=headers, use_login=False,
+        json={'tenant_id': business.get('pos_tenant_id'), 'expected_updated_at': current['updated_at'], **payload})
+    profile = result.get('data', result)
+    await db.businesses.update_one({"id": business["id"]}, {
+        "$set": {"pos_profile": {key: value for key, value in profile.items() if key in POS_PROFILE_FIELDS},
+                 "pos_source_updated_at": profile['updated_at'], "updated_at": datetime.now(timezone.utc).isoformat()},
+        "$unset": {"pending_shop_details": "", "shop_details_error": ""}})
+    return profile
+
+async def apply_pending_shop_details(business_id: str):
+    """Shop details typed while adding a restaurant wait here until its POS account exists. A failure must not
+    undo the new account: it is kept on the business so staff can see it and save the details again."""
+    business = await db.businesses.find_one({"id": business_id}, {"_id": 0})
+    if not business or not business.get("pending_shop_details") or not await business_linked_to_pos(business_id):
+        return
+    try:
+        await send_shop_details_to_pos(business, business["pending_shop_details"])
+    except Exception as exc:
+        logger.warning("Shop details for business %s were not saved in the POS: %s", business_id, pos_error_detail(exc))
+        await db.businesses.update_one({"id": business_id}, {"$set": {"shop_details_error": str(pos_error_detail(exc))[:300]}})
+
+@business_router.put("/{business_id}/shop-details")
+async def update_shop_details(business_id: str, data: ShopDetails, request: Request):
+    """Phone, address, GST and FSSAI for the restaurant's bills. Saved in the POS, or kept until its POS account exists."""
+    user = await get_current_user(request)
+    business = await require_business_admin_scope(user, business_id, permission="businesses.write", owner_only=True)
+    payload = shop_details_payload(data)
+    if not payload:
+        raise HTTPException(status_code=400, detail="Fill in at least one shop detail")
+    if not await business_linked_to_pos(business_id):
+        await db.businesses.update_one({"id": business_id}, {"$set": {"pending_shop_details": {**(business.get("pending_shop_details") or {}), **payload}}})
+        return {"saved": "pending", "message": "Saved. These details go to the POS as soon as its account is ready."}
+    profile = await send_shop_details_to_pos(business, payload)
+    await create_audit_log(business_id, user["id"], user["email"], "updated", "shop_details", business_id, {"fields": sorted(payload.keys())})
+    return {"saved": "pos", "pos_profile": {key: value for key, value in profile.items() if key in POS_PROFILE_FIELDS}}
 
 @business_router.get("/owner-email-check")
 async def check_owner_email(request: Request, email: str = Query(..., max_length=254)):
@@ -1007,16 +1079,65 @@ async def update_business(business_id: str, data: BusinessUpdate, request: Reque
     await create_audit_log(business_id, user["id"], user["email"], "status_changed" if reason else "updated", "business", business_id, details)
     return sanitize_business_doc(await db.businesses.find_one({"id": business_id}, {"_id": 0}))
 
+# Kept when a restaurant is deleted: money received and the activity trail are records, not the restaurant's data.
+DELETE_BUSINESS_KEEPS = {"audit_logs", "billing_payments", "deleted_businesses", "users", "businesses", "counters"}
+
+async def delete_pos_linked_business(snapshot: dict, user: dict, confirm_name: Optional[str], reason: Optional[str]) -> dict:
+    """Remove a restaurant that has a POS account. The POS is told first that the account is cancelled, so nobody
+    can sign in; then everything AdminCore holds for it is removed. The POS keeps its own copy of the data until
+    it is purged there, and the tenant is written down so that can be done."""
+    business_id = snapshot["id"]
+    if (confirm_name or "").strip().lower() != (snapshot.get("name") or "").strip().lower():
+        raise HTTPException(status_code=400, detail="Type the restaurant's name exactly to confirm deleting it")
+    reason = require_reason(reason)
+    sub = await db.subscriptions.find_one({"business_id": business_id}, {"_id": 0})
+    if sub and saas_billing.pays_automatically(sub):
+        raise HTTPException(status_code=409, detail={"code": "AUTO_PAY_ACTIVE", "message": "This restaurant pays automatically through Razorpay. Cancel its subscription first, so it is not charged again."})
+    # Nothing is removed unless the POS has closed the account.
+    await push_pos_tenant_state(business_id, "cancelled")
+    now_ts = datetime.now(timezone.utc).isoformat()
+    await db.deleted_businesses.insert_one({
+        "id": business_id, "name": snapshot.get("name"), "slug": snapshot.get("slug"), "pos_external_id": snapshot.get("pos_external_id"),
+        "pos_tenant_id": snapshot.get("pos_tenant_id"), "pos_owner_email": snapshot.get("pos_owner_email"), "reason": reason,
+        "deleted_by": {"id": user["id"], "email": user["email"]}, "deleted_at": now_ts, "pos_purged": False})
+    removed = {}
+    for name in sorted(await db.list_collection_names()):
+        if name in DELETE_BUSINESS_KEEPS:
+            continue
+        result = await db[name].delete_many({"business_id": business_id})
+        if result.deleted_count:
+            removed[name] = result.deleted_count
+    await db.pos_profile_jobs.delete_many({"$or": [{"event.original_business_ids": business_id}, {"event.business_ids": business_id}]})
+    people = await db.users.find({"business_ids": business_id}, {"_id": 0, "id": 1, "role": 1, "business_ids": 1}).to_list(500)
+    removed_logins = 0
+    for person in people:
+        remaining = [bid for bid in person.get("business_ids", []) if bid != business_id]
+        if remaining or is_platform_staff(person):
+            await db.users.update_one({"id": person["id"]}, {"$set": {"business_ids": remaining, "updated_at": now_ts},
+                                                              "$unset": {f"pos_links.{business_id}": ""}, "$inc": {"token_version": 1}})
+        else:
+            # This restaurant was the only place this person could sign in.
+            await db.users.delete_one({"id": person["id"]})
+            await db.user_mfa.delete_many({"user_id": person["id"]})
+            removed_logins += 1
+    await db.businesses.delete_one({"id": business_id})
+    await create_audit_log(business_id, user["id"], user["email"], "deleted", "business", business_id, {
+        "before": {k: snapshot.get(k) for k in ("name", "slug", "type", "plan", "status", "owner_id", "pos_tenant_id")},
+        "reason": reason, "removed": removed, "removed_logins": removed_logins, "pos_state": "cancelled"})
+    return {"message": "Restaurant deleted. Its POS account is closed.", "removed_logins": removed_logins, "pos_tenant_id": snapshot.get("pos_tenant_id")}
+
 @business_router.delete("/{business_id}")
-async def delete_business(business_id: str, request: Request):
+async def delete_business(business_id: str, request: Request, confirm_name: Optional[str] = Query(None, max_length=160), reason: Optional[str] = Query(None, max_length=300)):
     user = await get_current_user(request)
     if user["role"] != "platform_admin":
         raise HTTPException(status_code=403, detail="Only platform admins can delete businesses")
     snapshot = await db.businesses.find_one({"id": business_id}, {"_id": 0, "pos_owner_password": 0})
     if not snapshot:
         raise HTTPException(status_code=404, detail="Business not found")
+    if snapshot.get("pos_external_id") and snapshot.get("pos_tenant_id"):
+        return await delete_pos_linked_business(snapshot, user, confirm_name, reason)
     if snapshot.get("pos_external_id") or snapshot.get("pos_tenant_id") or snapshot.get("pos_synced"):
-        raise HTTPException(status_code=409, detail="This business is linked to POS. Suspend it instead; deleting only its AdminCore mapping would leave POS data and users disconnected.")
+        raise HTTPException(status_code=409, detail="This business is only half connected to the POS. Use Retry POS Provision first, then delete it.")
     linked_user = await db.users.find_one({f"pos_links.{business_id}": {"$exists": True}}, {"_id": 1})
     if linked_user:
         raise HTTPException(status_code=409, detail="This business has linked POS users. Restore its POS mapping before deleting it.")
@@ -2079,6 +2200,54 @@ async def extend_trial(sub_id: str, data: TrialExtension, request: Request):
     details = {"from_trial_end": sub.get("trial_end"), "to_trial_end": new_end, "days": data.days, "reason": data.reason.strip() or None}
     await record_subscription_event(sub["business_id"], "TRIAL_EXTENDED", user, details)
     await create_audit_log(sub["business_id"], user["id"], user["email"], "trial_extended", "subscription", sub_id, details)
+    return await db.subscriptions.find_one({"id": sub_id}, {"_id": 0})
+
+
+FREE_ACCESS_FROM = (access_policy.PENDING, "expired", "past_due")
+
+@subscription_router.post("/{sub_id}/grant-access")
+async def grant_free_access(sub_id: str, data: FreeAccessGrant, request: Request):
+    """Taskoora staff open a restaurant's POS without a payment: a trial, or the plan itself free for some days.
+    For a business waiting for its first payment, or one whose trial or paid time has run out."""
+    user = await get_current_user(request)
+    require_platform_permission(user, "subscriptions.write")
+    sub = await db.subscriptions.find_one({"id": sub_id}, {"_id": 0})
+    if not sub:
+        raise HTTPException(status_code=404, detail="Subscription not found")
+    await validate_business_access(user, sub.get("business_id"))
+    if data.kind not in ("trial", "complimentary"):
+        raise HTTPException(status_code=400, detail="kind must be trial or complimentary")
+    reason = require_reason(data.reason)
+    if saas_billing.pays_automatically(sub):
+        raise HTTPException(status_code=409, detail={"code": "AUTO_PAY_ACTIVE", "message": "This customer pays automatically through Razorpay. Cancel that first if they should have free access."})
+    if sub.get("status") not in FREE_ACCESS_FROM:
+        raise HTTPException(status_code=409, detail={"code": "ALREADY_HAS_ACCESS", "message": "This business already has access. To give more time, extend its trial or change its paid-until date."})
+    plan = await db.plans.find_one({"id": sub.get("plan_id")}, {"_id": 0})
+    if not plan:
+        raise HTTPException(status_code=400, detail="This subscription has no plan. Change its plan first.")
+    now_ts = datetime.now(timezone.utc)
+    until = (now_ts + timedelta(days=data.days)).isoformat()
+    cycle = sub.get("billing_cycle") or "monthly"
+    if subscription_dates.is_free_plan(plan):
+        # The Free plan has nothing to renew, so it simply opens and never lapses.
+        kind, new_status, trial_end, period_end, until = "complimentary", "active", None, None, None
+    elif data.kind == "trial":
+        kind, new_status, trial_end, period_end = "trial", "trial", until, subscription_dates.first_period_end(plan, cycle, now_ts)
+    else:
+        kind, new_status, trial_end, period_end = "complimentary", "active", None, until
+    # The POS must accept the state first; nothing is recorded if it does not.
+    await push_admin_plan_to_pos(sub["business_id"], new_status, trial_end or period_end, plan["slug"])
+    grant = {"kind": kind, "days": data.days if until else None, "until": until, "reason": reason,
+             "granted_by": {"id": user["id"], "email": user["email"]}, "granted_at": now_ts.isoformat()}
+    update = {"status": new_status, "awaiting_payment": None, "free_access": grant, "trial_end": trial_end,
+              "current_period_start": now_ts.isoformat(), "current_period_end": period_end,
+              "cancel_at_period_end": False, "cancelled_at": None, "updated_at": now_ts.isoformat()}
+    if trial_end:
+        update["trial_start"] = now_ts.isoformat()
+    await db.subscriptions.update_one({"id": sub_id}, {"$set": update})
+    details = {"kind": kind, "days": grant["days"], "until": until, "reason": reason, "from_status": sub.get("status")}
+    await record_subscription_event(sub["business_id"], "FREE_ACCESS_GRANTED", user, details)
+    await create_audit_log(sub["business_id"], user["id"], user["email"], "free_access_granted", "subscription", sub_id, details)
     return await db.subscriptions.find_one({"id": sub_id}, {"_id": 0})
 
 
@@ -4248,8 +4417,7 @@ async def sync_bridge_business(row: dict, user: dict, now_ts: str) -> str:
     if isinstance(profile, dict):
         if profile.get('business_id') != external_id or profile.get('tenant_id') != incoming_tenant:
             raise HTTPException(409, 'POS business profile identity does not match its export')
-        fields = {'shopName', 'gst', 'address', 'phone', 'taxRate', 'footer', 'receiptOfferTitle', 'receiptOfferMessage', 'currency', 'paymentMethods', 'business_id', 'tenant_id', 'updated_at', 'persisted'}
-        doc['pos_profile'] = {key: value for key, value in profile.items() if key in fields}
+        doc['pos_profile'] = {key: value for key, value in profile.items() if key in POS_PROFILE_FIELDS}
     if existing:
         await db.businesses.update_one({"id": existing["id"], 'pos_source_updated_at': existing.get('pos_source_updated_at')}, {"$set": doc})
         return existing["id"]

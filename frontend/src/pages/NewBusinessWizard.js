@@ -10,13 +10,15 @@ import { Card, CardContent } from '@/components/ui/card';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { CheckCircle2, Circle, Copy, Eye, EyeOff, Loader2, Wand2, XCircle } from 'lucide-react';
+import ShopDetailsFields, { EMPTY_SHOP_DETAILS, filledShopDetails, shopDetailsProblem } from '@/components/ShopDetailsFields';
+import { OpenAccessOptions } from '@/components/subscriptions/OpenAccess';
 import { toast } from 'sonner';
 
 const TYPES = [
   ['restaurant', 'Restaurant'], ['cafe', 'Café'], ['retail', 'Retail shop'], ['salon', 'Salon'],
   ['pharmacy', 'Pharmacy'], ['supermarket', 'Supermarket'], ['custom', 'Other'],
 ];
-const STEPS = ['Business', 'Owner login', 'Plan', 'Review'];
+const STEPS = ['Business', 'Shop details', 'Owner login', 'Plan', 'Review'];
 const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
 export const formatRupees = (value) => new Intl.NumberFormat('en-IN', { style: 'currency', currency: 'INR', maximumFractionDigits: 0 }).format(Number(value || 0));
@@ -65,8 +67,7 @@ export default function NewBusinessWizard() {
   // Pay before access: the POS stays closed until the first payment (the trial fee, or the plan's price).
   const [payFirst, setPayFirst] = useState({ on: false, fee: 9 });
   const [subscription, setSubscription] = useState(null);
-  const [payLink, setPayLink] = useState(null);
-  const [linkBusy, setLinkBusy] = useState(false);
+  const [shop, setShop] = useState(EMPTY_SHOP_DETAILS);
   const polling = useRef(null);
 
   useEffect(() => {
@@ -87,13 +88,14 @@ export default function NewBusinessWizard() {
   const plan = plans.find(p => p.id === form.plan_id);
   const problems = [
     [!form.name.trim() && 'Enter the business name'],
+    [shopDetailsProblem(shop)],
     [!form.owner_name.trim() && "Enter the owner's name", !EMAIL.test(form.owner_email.trim()) && 'Enter a valid email', passwordProblem(form.owner_password)],
     [canChoosePlan && !form.plan_id && 'Choose a plan'],
     [],
   ].map(list => list.filter(Boolean));
   const next = async () => {
     if (problems[step].length) { toast.error(problems[step][0]); return; }
-    if (step === 1 && hasPlatformPermission(user, 'businesses.write')) {
+    if (step === 2 && hasPlatformPermission(user, 'businesses.write')) {
       let check = ownerCheck;
       if (!check) {
         try {
@@ -140,6 +142,7 @@ export default function NewBusinessWizard() {
         name: form.name.trim(), type: form.type, plan: 'starter',
         owner_name: form.owner_name.trim(), owner_email: form.owner_email.trim(), owner_password: form.owner_password,
         confirm_existing_owner: confirmOwner,
+        ...(Object.keys(filledShopDetails(shop)).length ? { shop_details: filledShopDetails(shop) } : {}),
       });
       business = data;
       setCreated(data);
@@ -169,16 +172,20 @@ export default function NewBusinessWizard() {
     watchPos(business.id);
   };
 
-  // Razorpay page for the first payment. For a trial it takes the small fee now and the plan's price when the trial ends.
-  const createPayLink = async () => {
-    setLinkBusy(true);
+  // After a payment is recorded or free access is given: read the plan again and say that the POS is open.
+  const accessChanged = async () => {
     try {
-      const { data } = await api.post('/billing/checkout', { business_id: created.id, plan_slug: plan.slug, billing_cycle: form.billing_cycle });
-      setPayLink(data.short_url);
-      if (navigator.clipboard) await navigator.clipboard.writeText(data.short_url).catch(() => {});
-      toast.success('Payment link created and copied. Send it to the owner.');
+      const { data } = await api.get('/subscriptions', { params: { business_id: created.id } });
+      const sub = (data || [])[0];
+      if (!sub) return;
+      setSubscription(sub);
+      if (sub.status !== 'pending_payment') {
+        const end = sub.trial_end || sub.current_period_end;
+        setProgress(p => ({ ...p, awaitingPayment: false,
+          planDetail: `${plan?.name} plan: the POS is open${end ? ` until ${new Date(end).toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric' })}` : ''}.`,
+          posDetail: p.pos === 'done' ? 'The owner can now sign in to the POS app.' : p.posDetail }));
+      }
     } catch (err) { toast.error(formatApiError(err)); }
-    finally { setLinkBusy(false); }
   };
 
   const copyLogin = () => {
@@ -201,19 +208,16 @@ export default function NewBusinessWizard() {
         {progress.business === 'failed' && <Button variant="outline" onClick={() => setProgress(null)}>Go back and fix</Button>}
         {created && (
           <Card className="shadow-sm border-blue-200 bg-blue-50/40"><CardContent className="p-5 space-y-3">
-            <p className="text-sm font-medium text-zinc-900">Next steps</p>
-            {payLink && (
-              <p className="rounded-md border bg-white p-3 text-sm break-all" data-testid="wizard-payment-link-url">
-                Payment link for the owner: <a href={payLink} target="_blank" rel="noreferrer" className="text-blue-700 underline">{payLink}</a>
-              </p>
+            {subscription?.status === 'pending_payment' && (
+              <div className="space-y-2 rounded-md border border-amber-200 bg-white p-4" data-testid="wizard-open-access">
+                <p className="text-sm font-medium text-zinc-900">Open the POS for {form.name}</p>
+                <OpenAccessOptions plans={plans} onChanged={accessChanged}
+                  sub={{ ...subscription, business_id: created.id, business_name: form.name, plan_id: subscription.plan_id || form.plan_id, billing_cycle: subscription.billing_cycle || form.billing_cycle }} />
+                <p className="text-xs text-zinc-500">You can also do this later: Businesses → {form.name} → Open the POS.</p>
+              </div>
             )}
+            <p className="text-sm font-medium text-zinc-900">Next steps</p>
             <div className="flex flex-wrap gap-2">
-              {subscription?.status === 'pending_payment' && Number(plan?.pricing?.[form.billing_cycle]) > 0 && (
-                <Button variant="outline" disabled={linkBusy} onClick={createPayLink} data-testid="wizard-payment-link">{linkBusy ? 'Creating link…' : 'Create payment link'}</Button>
-              )}
-              {subscription?.status === 'pending_payment' && (
-                <Button variant="outline" onClick={() => navigate('/subscriptions')} data-testid="wizard-record-payment">Record a payment received</Button>
-              )}
               <Button variant="outline" onClick={copyLogin}><Copy className="h-4 w-4 mr-1.5" />Copy owner's login</Button>
               <Button variant="outline" onClick={() => { selectBusiness?.(created); navigate('/outlets'); }}>Add outlets</Button>
               <Button variant="outline" onClick={() => { selectBusiness?.(created); navigate('/business-control'); }}>Review features & limits</Button>
@@ -229,7 +233,7 @@ export default function NewBusinessWizard() {
     <div className="max-w-3xl space-y-6" data-testid="new-business-wizard">
       <div>
         <h1 className="text-2xl font-heading font-semibold text-zinc-950 tracking-tight">Add a restaurant</h1>
-        <p className="text-sm text-zinc-500 mt-1">Four short steps. At the end the owner gets a POS login and the plan is set up.</p>
+        <p className="text-sm text-zinc-500 mt-1">Five short steps. At the end the owner gets a POS login and the plan is set up.</p>
       </div>
       <Stepper steps={STEPS} current={step} onSelect={setStep} />
 
@@ -250,6 +254,13 @@ export default function NewBusinessWizard() {
         )}
 
         {step === 1 && (
+          <>
+            <p className="text-sm text-zinc-600">These are printed on the restaurant's bills and sent to the POS. Fill in what you have now; the owner can add the rest later in POS Settings.</p>
+            <ShopDetailsFields value={shop} onChange={setShop} idPrefix="nb-shop" />
+          </>
+        )}
+
+        {step === 2 && (
           <>
             <p className="text-sm text-zinc-600">The owner uses this email and password to sign in to the POS app. You can share them after setup.</p>
             <div className="grid gap-4 sm:grid-cols-2">
@@ -284,7 +295,7 @@ export default function NewBusinessWizard() {
           </>
         )}
 
-        {step === 2 && (
+        {step === 3 && (
           canChoosePlan ? (
             <>
               <div className="grid gap-3 sm:grid-cols-2" role="radiogroup" aria-label="Plan">
@@ -319,17 +330,18 @@ export default function NewBusinessWizard() {
             </>
           ) : <p className="text-sm text-zinc-600">New businesses start on the Starter plan. Taskoora staff can upgrade it later.</p>
         )}
-        {step === 2 && canChoosePlan && payFirst.on && (
+        {step === 3 && canChoosePlan && payFirst.on && (
           <p className="text-sm text-amber-900 bg-amber-50 border border-amber-200 rounded-md p-3" data-testid="pay-first-note">
-            The POS stays closed until the first payment is received: {formatRupees(payFirst.fee)} for a trial or demo, or the plan's price for a paid start. You can send a payment link or record the payment after saving.
+            The POS stays closed until the first payment is received: {formatRupees(payFirst.fee)} for a trial or demo, or the plan's price for a paid start. On the next screen you can send a payment link, record a payment, or give access without payment.
           </p>
         )}
 
-        {step === 3 && (
+        {step === 4 && (
           <dl className="grid gap-x-6 gap-y-3 sm:grid-cols-2 text-sm" data-testid="new-business-review">
             <div><dt className="text-zinc-500">Business</dt><dd className="font-medium text-zinc-900">{form.name} · {TYPES.find(t => t[0] === form.type)?.[1]}</dd></div>
             <div><dt className="text-zinc-500">Owner</dt><dd className="font-medium text-zinc-900">{form.owner_name} · {form.owner_email}</dd></div>
             <div><dt className="text-zinc-500">Plan</dt><dd className="font-medium text-zinc-900">{canChoosePlan ? `${plan?.name || '—'} · ${form.start === 'trial' ? (payFirst.on ? `trial, ${formatRupees(payFirst.fee)} to start` : 'free trial') : (payFirst.on ? 'paid, first payment before access' : 'paid')} · ${form.billing_cycle}` : 'Starter'}</dd></div>
+            <div className="sm:col-span-2"><dt className="text-zinc-500">Shop details</dt><dd className="font-medium text-zinc-900">{[shop.phone, shop.address, shop.gst && `GSTIN ${shop.gst.toUpperCase()}`, shop.fssai && `FSSAI ${shop.fssai}`].filter(Boolean).join(' · ') || 'None entered. The owner can add them in POS Settings.'}</dd></div>
             <div><dt className="text-zinc-500">POS</dt><dd className="font-medium text-zinc-900">A POS account and owner login are created automatically</dd></div>
           </dl>
         )}
