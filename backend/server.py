@@ -1079,16 +1079,65 @@ async def update_business(business_id: str, data: BusinessUpdate, request: Reque
     await create_audit_log(business_id, user["id"], user["email"], "status_changed" if reason else "updated", "business", business_id, details)
     return sanitize_business_doc(await db.businesses.find_one({"id": business_id}, {"_id": 0}))
 
+# Kept when a restaurant is deleted: money received and the activity trail are records, not the restaurant's data.
+DELETE_BUSINESS_KEEPS = {"audit_logs", "billing_payments", "deleted_businesses", "users", "businesses", "counters"}
+
+async def delete_pos_linked_business(snapshot: dict, user: dict, confirm_name: Optional[str], reason: Optional[str]) -> dict:
+    """Remove a restaurant that has a POS account. The POS is told first that the account is cancelled, so nobody
+    can sign in; then everything AdminCore holds for it is removed. The POS keeps its own copy of the data until
+    it is purged there, and the tenant is written down so that can be done."""
+    business_id = snapshot["id"]
+    if (confirm_name or "").strip().lower() != (snapshot.get("name") or "").strip().lower():
+        raise HTTPException(status_code=400, detail="Type the restaurant's name exactly to confirm deleting it")
+    reason = require_reason(reason)
+    sub = await db.subscriptions.find_one({"business_id": business_id}, {"_id": 0})
+    if sub and saas_billing.pays_automatically(sub):
+        raise HTTPException(status_code=409, detail={"code": "AUTO_PAY_ACTIVE", "message": "This restaurant pays automatically through Razorpay. Cancel its subscription first, so it is not charged again."})
+    # Nothing is removed unless the POS has closed the account.
+    await push_pos_tenant_state(business_id, "cancelled")
+    now_ts = datetime.now(timezone.utc).isoformat()
+    await db.deleted_businesses.insert_one({
+        "id": business_id, "name": snapshot.get("name"), "slug": snapshot.get("slug"), "pos_external_id": snapshot.get("pos_external_id"),
+        "pos_tenant_id": snapshot.get("pos_tenant_id"), "pos_owner_email": snapshot.get("pos_owner_email"), "reason": reason,
+        "deleted_by": {"id": user["id"], "email": user["email"]}, "deleted_at": now_ts, "pos_purged": False})
+    removed = {}
+    for name in sorted(await db.list_collection_names()):
+        if name in DELETE_BUSINESS_KEEPS:
+            continue
+        result = await db[name].delete_many({"business_id": business_id})
+        if result.deleted_count:
+            removed[name] = result.deleted_count
+    await db.pos_profile_jobs.delete_many({"$or": [{"event.original_business_ids": business_id}, {"event.business_ids": business_id}]})
+    people = await db.users.find({"business_ids": business_id}, {"_id": 0, "id": 1, "role": 1, "business_ids": 1}).to_list(500)
+    removed_logins = 0
+    for person in people:
+        remaining = [bid for bid in person.get("business_ids", []) if bid != business_id]
+        if remaining or is_platform_staff(person):
+            await db.users.update_one({"id": person["id"]}, {"$set": {"business_ids": remaining, "updated_at": now_ts},
+                                                              "$unset": {f"pos_links.{business_id}": ""}, "$inc": {"token_version": 1}})
+        else:
+            # This restaurant was the only place this person could sign in.
+            await db.users.delete_one({"id": person["id"]})
+            await db.user_mfa.delete_many({"user_id": person["id"]})
+            removed_logins += 1
+    await db.businesses.delete_one({"id": business_id})
+    await create_audit_log(business_id, user["id"], user["email"], "deleted", "business", business_id, {
+        "before": {k: snapshot.get(k) for k in ("name", "slug", "type", "plan", "status", "owner_id", "pos_tenant_id")},
+        "reason": reason, "removed": removed, "removed_logins": removed_logins, "pos_state": "cancelled"})
+    return {"message": "Restaurant deleted. Its POS account is closed.", "removed_logins": removed_logins, "pos_tenant_id": snapshot.get("pos_tenant_id")}
+
 @business_router.delete("/{business_id}")
-async def delete_business(business_id: str, request: Request):
+async def delete_business(business_id: str, request: Request, confirm_name: Optional[str] = Query(None, max_length=160), reason: Optional[str] = Query(None, max_length=300)):
     user = await get_current_user(request)
     if user["role"] != "platform_admin":
         raise HTTPException(status_code=403, detail="Only platform admins can delete businesses")
     snapshot = await db.businesses.find_one({"id": business_id}, {"_id": 0, "pos_owner_password": 0})
     if not snapshot:
         raise HTTPException(status_code=404, detail="Business not found")
+    if snapshot.get("pos_external_id") and snapshot.get("pos_tenant_id"):
+        return await delete_pos_linked_business(snapshot, user, confirm_name, reason)
     if snapshot.get("pos_external_id") or snapshot.get("pos_tenant_id") or snapshot.get("pos_synced"):
-        raise HTTPException(status_code=409, detail="This business is linked to POS. Suspend it instead; deleting only its AdminCore mapping would leave POS data and users disconnected.")
+        raise HTTPException(status_code=409, detail="This business is only half connected to the POS. Use Retry POS Provision first, then delete it.")
     linked_user = await db.users.find_one({f"pos_links.{business_id}": {"$exists": True}}, {"_id": 1})
     if linked_user:
         raise HTTPException(status_code=409, detail="This business has linked POS users. Restore its POS mapping before deleting it.")

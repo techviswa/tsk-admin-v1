@@ -11,6 +11,7 @@ import { Label } from '@/components/ui/label';
 import { Badge } from '@/components/ui/badge';
 import { Table, TableSkeletonRows, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
 import { Sheet, SheetContent, SheetHeader, SheetTitle } from '@/components/ui/sheet';
+import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
 import { Building2, Boxes, Gauge, KeyRound, MapPin, Plus, MoreHorizontal, Package, Pencil, RefreshCw, Settings, Shield, Trash2 } from 'lucide-react';
@@ -40,6 +41,7 @@ export default function BusinessesPage() {
   const [editing, setEditing] = useState(null);
   const [retryingId, setRetryingId] = useState('');
   const [openingBiz, setOpeningBiz] = useState(null);
+  const [deleting, setDeleting] = useState(null);
   const [shop, setShop] = useState(EMPTY_SHOP_DETAILS);
   const [savingShop, setSavingShop] = useState(false);
   const canEditShop = hasPlatformPermission(user, 'businesses.write');
@@ -132,14 +134,17 @@ export default function BusinessesPage() {
     } catch (err) { toast.error(formatApiError(err)); }
   };
 
-  const handleDelete = async (biz) => {
-    if (!window.confirm(`Delete "${biz.name}"? This will remove all related data.`)) return;
+  const handleDelete = (biz) => setDeleting({ biz, name: '', reason: '', busy: false });
+  const deleteReady = deleting && deleting.name.trim().toLowerCase() === deleting.biz.name.trim().toLowerCase() && deleting.reason.trim().length >= 5;
+  const confirmDelete = async () => {
+    setDeleting(d => ({ ...d, busy: true }));
     try {
-      await api.delete(`/businesses/${biz.id}`);
-      toast.success('Business deleted');
+      const { data } = await api.delete(`/businesses/${deleting.biz.id}`, { params: { confirm_name: deleting.name.trim(), reason: deleting.reason.trim() } });
+      toast.success(data?.message || 'Restaurant deleted');
+      setDeleting(null);
       fetchBusinesses();
       refreshBusinesses();
-    } catch (err) { toast.error(formatApiError(err)); }
+    } catch (err) { toast.error(formatApiError(err)); setDeleting(d => (d ? { ...d, busy: false } : d)); }
   };
 
   const openOperation = (biz, path) => {
@@ -362,6 +367,35 @@ export default function BusinessesPage() {
           </form>
         </SheetContent>
       </Sheet>
+
+      {deleting && (
+        <Dialog open onOpenChange={open => { if (!open && !deleting.busy) setDeleting(null); }}>
+          <DialogContent className="sm:max-w-md" data-testid="delete-business-dialog">
+            <DialogHeader>
+              <DialogTitle>Delete {deleting.biz.name}?</DialogTitle>
+              <DialogDescription>This cannot be undone from the admin panel.</DialogDescription>
+            </DialogHeader>
+            <ul className="list-disc space-y-1 pl-5 text-sm text-zinc-700">
+              <li>The restaurant's POS account is closed first, so nobody can sign in.</li>
+              <li>Its outlets, menu, staff logins, plan and synced records are removed from the admin panel.</li>
+              <li>Payments you received from it and the activity log are kept.</li>
+              <li>If you only want to stop access for now, use Suspend instead.</li>
+            </ul>
+            <div className="space-y-1.5">
+              <Label htmlFor="delete-name">Type the restaurant's name to confirm: <span className="font-semibold">{deleting.biz.name}</span></Label>
+              <Input id="delete-name" autoComplete="off" value={deleting.name} onChange={e => setDeleting(d => ({ ...d, name: e.target.value }))} />
+            </div>
+            <div className="space-y-1.5">
+              <Label htmlFor="delete-reason">Reason</Label>
+              <Input id="delete-reason" maxLength={300} value={deleting.reason} onChange={e => setDeleting(d => ({ ...d, reason: e.target.value }))} placeholder="e.g. test restaurant, added by mistake" />
+            </div>
+            <DialogFooter className="gap-2 sm:gap-0">
+              <Button variant="outline" disabled={deleting.busy} onClick={() => setDeleting(null)}>Cancel</Button>
+              <Button className="bg-red-600 hover:bg-red-700" disabled={!deleteReady || deleting.busy} onClick={confirmDelete} data-testid="confirm-delete-business">{deleting.busy ? 'Deleting…' : 'Delete restaurant'}</Button>
+            </DialogFooter>
+          </DialogContent>
+        </Dialog>
+      )}
 
       <OpenAccessDialog business={openingBiz} onClose={() => setOpeningBiz(null)} onChanged={() => { fetchBusinesses(); refreshBusinesses(); }} />
 

@@ -159,6 +159,10 @@ export function formatApiDetail(value) {
 const LIMIT_WORDS = { 'users.max': 'team members', 'outlets.max': 'outlets', 'products.max': 'products', 'qr_codes.max': 'QR codes', 'businesses.max': 'restaurants', 'printers.max': 'printers' };
 export const PLAIN_ERRORS = {
   MODULE_DISABLED: d => `${String(d.detail || 'This module is switched off for this restaurant').replace(/ module is disabled for this business$/, ' is switched off for this restaurant')}. Switch it on under Devices & system → Modules.`,
+  SUBSCRIPTION_INACTIVE: d => ({ expired: "This restaurant's trial or paid time has ended, so this is switched off. Open the POS for it under Businesses to switch it back on.",
+    cancelled: "This restaurant's plan was cancelled, so this is switched off. Start a plan for it under Subscriptions.",
+    suspended: 'This restaurant is suspended, so this is switched off. Reactivate it under Subscriptions.' }[d.subscriptionStatus]
+    || "This restaurant's plan is not active, so this is switched off. Check it under Subscriptions."),
   FEATURE_NOT_INCLUDED: d => `This needs a bigger plan${d.currentPlan ? ` than ${d.currentPlan}` : ''}. Change the plan to use it.`,
   PLAN_LIMIT_REACHED: d => `This restaurant has reached its plan's limit${d.allowed != null ? ` of ${d.allowed}` : ''} ${LIMIT_WORDS[d.limit] || 'for this'}. Change the plan or add an add-on to go further.`,
 };

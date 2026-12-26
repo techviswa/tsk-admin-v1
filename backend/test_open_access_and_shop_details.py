@@ -171,5 +171,128 @@ class ShopDetailsEndpointTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn("shop_details_error", db.businesses.update_one.await_args.args[1]["$set"])
 
 
+class FakeCollection:
+    """Enough of a collection for the delete: it remembers what was removed."""
+    def __init__(self, rows=None):
+        self.rows = list(rows or [])
+        self.insert_one = AsyncMock(); self.update_one = AsyncMock(); self.delete_one = AsyncMock()
+
+    async def delete_many(self, query):
+        key, value = next(iter(query.items())) if "$or" not in query else ("business_id", None)
+        before = len(self.rows)
+        if value is not None:
+            self.rows = [row for row in self.rows if row.get(key) != value]
+        return SimpleNamespace(deleted_count=before - len(self.rows))
+
+    async def find_one(self, *args, **kwargs):
+        return self.rows[0] if self.rows else None
+
+    def find(self, *args, **kwargs):
+        return SimpleNamespace(to_list=AsyncMock(return_value=list(self.rows)))
+
+
+class FakeDb:
+    def __init__(self, **collections):
+        self.collections = collections
+
+    def __getattr__(self, name):
+        return self.collections.setdefault(name, FakeCollection())
+
+    def __getitem__(self, name):
+        return getattr(self, name)
+
+    async def list_collection_names(self):
+        return list(self.collections)
+
+
+class DeleteLinkedBusinessTests(unittest.IsolatedAsyncioTestCase):
+    def setUp(self):
+        self.business = {"id": "b1", "name": "Iru Uru", "slug": "iru-uru", "pos_external_id": "ext-1", "pos_tenant_id": "admincore-b1"}
+        self.db = FakeDb(
+            businesses=FakeCollection([self.business]),
+            subscriptions=FakeCollection([{"id": "s1", "business_id": "b1", "status": "pending_payment"}]),
+            outlets=FakeCollection([{"business_id": "b1"}, {"business_id": "other"}]),
+            products=FakeCollection([{"business_id": "b1"}]),
+            billing_payments=FakeCollection([{"business_id": "b1", "amount": 9}]),
+            audit_logs=FakeCollection([{"business_id": "b1"}]),
+            users=FakeCollection([{"id": "owner", "role": "business_owner", "business_ids": ["b1"]},
+                                  {"id": "shared", "role": "business_owner", "business_ids": ["b1", "b2"]}]),
+            user_mfa=FakeCollection(), pos_profile_jobs=FakeCollection(), deleted_businesses=FakeCollection())
+        self.push, self.audit = AsyncMock(), AsyncMock()
+
+    async def delete(self, name="iru uru ", reason="Added by mistake", user=ADMIN):
+        with patch_shared_multiple(db=self.db, get_current_user=AsyncMock(return_value=user), push_pos_tenant_state=self.push, create_audit_log=self.audit):
+            return await server.delete_business("b1", None, confirm_name=name, reason=reason)
+
+    async def test_the_pos_is_closed_first_then_the_restaurant_is_removed(self):
+        result = await self.delete()
+        self.push.assert_awaited_once_with("b1", "cancelled")
+        self.assertEqual(self.db.outlets.rows, [{"business_id": "other"}], "other restaurants are untouched")
+        self.assertEqual(self.db.products.rows, []); self.assertEqual(self.db.subscriptions.rows, [])
+        self.db.businesses.delete_one.assert_awaited_once_with({"id": "b1"})
+        saved = self.db.deleted_businesses.insert_one.await_args.args[0]
+        self.assertEqual((saved["pos_tenant_id"], saved["reason"], saved["pos_purged"]), ("admincore-b1", "Added by mistake", False))
+        self.assertEqual(result["removed_logins"], 1)
+
+    async def test_payments_received_and_the_activity_log_are_kept(self):
+        await self.delete()
+        self.assertEqual(len(self.db.billing_payments.rows), 1); self.assertEqual(len(self.db.audit_logs.rows), 1)
+
+    async def test_a_login_used_only_here_is_removed_and_a_shared_one_is_kept(self):
+        await self.delete()
+        self.db.users.delete_one.assert_awaited_once_with({"id": "owner"})
+        kept = self.db.users.update_one.await_args
+        self.assertEqual(kept.args[0], {"id": "shared"}); self.assertEqual(kept.args[1]["$set"]["business_ids"], ["b2"])
+
+    async def test_the_name_must_be_typed_and_a_reason_given(self):
+        for name, reason in (("wrong name", "Added by mistake"), ("Iru Uru", "no"), (None, None)):
+            with self.assertRaises(HTTPException) as caught:
+                await self.delete(name, reason)
+            self.assertEqual(caught.exception.status_code, 400)
+        self.push.assert_not_awaited(); self.db.businesses.delete_one.assert_not_awaited()
+
+    async def test_nothing_is_removed_when_the_pos_does_not_close_the_account(self):
+        self.push.side_effect = HTTPException(status_code=502, detail="POS down")
+        with self.assertRaises(HTTPException):
+            await self.delete()
+        self.assertEqual(len(self.db.outlets.rows), 2); self.db.businesses.delete_one.assert_not_awaited()
+        self.db.deleted_businesses.insert_one.assert_not_awaited()
+
+    async def test_a_restaurant_on_automatic_payment_must_be_cancelled_first(self):
+        self.db.subscriptions.rows[0].update({"status": "active", "billing_provider_id": "sub_X", "billing_provider": "razorpay"})
+        with patch.object(server.saas_billing, "pays_automatically", return_value=True):
+            with self.assertRaises(HTTPException) as caught:
+                await self.delete()
+        self.assertEqual(caught.exception.status_code, 409); self.push.assert_not_awaited()
+
+    async def test_only_a_platform_admin_can_delete(self):
+        with self.assertRaises(HTTPException) as caught:
+            await self.delete(user=OWNER)
+        self.assertEqual(caught.exception.status_code, 403); self.push.assert_not_awaited()
+
+
+class WaitingForPaymentEntitlementTests(unittest.IsolatedAsyncioTestCase):
+    async def features(self, status):
+        import core.entitlements as entitlements
+        sub = {"id": "s1", "business_id": "b1", "status": status, "plan_id": "p-pro"}
+        plan = {"id": "p-pro", "slug": "pro", "name": "Growth", "features": {"users.manage": True}}
+        empty = SimpleNamespace(find=lambda *a, **k: SimpleNamespace(to_list=AsyncMock(return_value=[])), find_one=AsyncMock(return_value=None))
+        db = SimpleNamespace(plan_entitlements=empty, plan_limits=empty, business_addons=empty, addon_entitlements=empty,
+                             business_entitlement_overrides=empty, business_limit_overrides=empty, business_modules=empty, businesses=empty)
+        self.entitlements = entitlements
+        with patch_shared_multiple(db=db), patch.object(entitlements, "get_business_plan", AsyncMock(return_value=(sub, plan))):
+            try:
+                await entitlements.require_feature("b1", "users.manage")
+                return "allowed"
+            except HTTPException as exc:
+                return exc.detail["code"]
+
+    async def test_a_restaurant_waiting_for_payment_can_still_be_set_up(self):
+        self.assertEqual(await self.features("pending_payment"), "allowed")
+
+    async def test_an_ended_plan_is_named_as_such_not_as_a_small_plan(self):
+        self.assertEqual(await self.features("expired"), "SUBSCRIPTION_INACTIVE")
+
+
 if __name__ == "__main__":
     unittest.main()
