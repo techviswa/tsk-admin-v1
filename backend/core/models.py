@@ -18,6 +18,15 @@ class RegisterRequest(BaseModel):
     password: str = Field(max_length=200)
     name: str = Field(max_length=120)
 
+class ShopDetails(BaseModel):
+    """What is printed on the restaurant's bills. Every field is optional; the POS keeps the checked copy."""
+    phone: Optional[str] = Field(None, max_length=60)
+    address: Optional[str] = Field(None, max_length=1200)
+    gst_scheme: Optional[str] = Field(None, max_length=20)
+    gst: Optional[str] = Field(None, max_length=40)
+    legal_name: Optional[str] = Field(None, max_length=200)
+    fssai: Optional[str] = Field(None, max_length=30)
+
 class BusinessCreate(BaseModel):
     name: str
     type: str
@@ -33,6 +42,7 @@ class BusinessCreate(BaseModel):
     outlet_name: Optional[str] = None
     qr_code_type: str = "dynamic"
     qr_target_url: Optional[str] = None
+    shop_details: Optional[ShopDetails] = None
 
 class BusinessUpdate(BaseModel):
     expected_source_updated_at: Optional[str] = None
@@ -219,6 +229,13 @@ class SubscriptionUpdate(BaseModel):
 class TrialExtension(BaseModel):
     days: int = Field(ge=1, le=90)
     reason: str = ""
+
+class FreeAccessGrant(BaseModel):
+    """Taskoora staff opening a restaurant's POS without a payment."""
+    # "trial": a trial of this many days. "complimentary": the plan itself, free, for this many days.
+    kind: str
+    days: int = Field(ge=1, le=366)
+    reason: str = Field(min_length=5, max_length=300)
 
 class ManualPaymentCreate(BaseModel):
     """A payment Taskoora received outside Razorpay: UPI, bank transfer, cash or cheque."""

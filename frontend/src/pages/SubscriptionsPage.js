@@ -18,7 +18,8 @@ import { PLAN_WORDS, subscriptionStatusLabel } from '@/lib/wording';
 import { formatRupees } from '@/pages/NewBusinessWizard';
 import { useAuth } from '@/contexts/AuthContext';
 import { hasPlatformPermission } from '@/lib/permissions';
-import { MoreHorizontal, ArrowUpDown, XCircle, PlayCircle, PauseCircle, MapPin, Users, Blocks, Plug, Building2, CalendarDays, Link2, IndianRupee, HandCoins, CalendarPlus, Printer } from 'lucide-react';
+import { MoreHorizontal, ArrowUpDown, XCircle, PlayCircle, Gift, PauseCircle, MapPin, Users, Blocks, Plug, Building2, CalendarDays, Link2, IndianRupee, HandCoins, CalendarPlus, Printer } from 'lucide-react';
+import { FreeAccessDialog, CLOSED_STATUSES } from '@/components/subscriptions/OpenAccess';
 import { awaitingPaymentText, RecordPaymentDialog, ExtendTrialDialog, printReceipt, inDate, PAYMENT_METHODS } from '@/components/subscriptions/BillingDialogs';
 
 const STATUS_COLORS = {
@@ -71,6 +72,7 @@ export default function SubscriptionsPage() {
   const [lifecycleRunning, setLifecycleRunning] = useState(false);
   const [payingSub, setPayingSub] = useState(null);
   const [extendingSub, setExtendingSub] = useState(null);
+  const [giftingSub, setGiftingSub] = useState(null);
 
   useEffect(() => {
     api.get('/subscriptions/lifecycle/config').then(({ data }) => setLifecycle(data)).catch(() => setLifecycle(null));
@@ -323,8 +325,9 @@ export default function SubscriptionsPage() {
                       <DropdownMenuItem onClick={() => createPaymentLink(sub)}><Link2 className="h-3.5 w-3.5 mr-2" />Razorpay payment link</DropdownMenuItem>
                       <DropdownMenuItem onClick={() => viewPayments(sub)}><IndianRupee className="h-3.5 w-3.5 mr-2" />Payments</DropdownMenuItem>
                       {!sub.auto_pay && <DropdownMenuItem onClick={() => setPayingSub(sub)}><HandCoins className="h-3.5 w-3.5 mr-2" />Record a payment</DropdownMenuItem>}
+                      {!sub.auto_pay && CLOSED_STATUSES.includes(sub.status) && <DropdownMenuItem onClick={() => setGiftingSub(sub)} data-testid={`free-access-${sub.business_slug}`}><Gift className="h-3.5 w-3.5 mr-2" />Give access without payment</DropdownMenuItem>}
                       {(['trial', 'trialing'].includes(sub.status) || (sub.status === 'expired' && sub.trial_end && !sub.auto_pay)) && <DropdownMenuItem onClick={() => setExtendingSub(sub)}><CalendarPlus className="h-3.5 w-3.5 mr-2" />Extend trial</DropdownMenuItem>}
-                      {sub.status !== 'active' && <DropdownMenuItem onClick={() => changeStatus(sub, 'active')}><PlayCircle className="h-3.5 w-3.5 mr-2" />Activate</DropdownMenuItem>}
+                      {sub.status !== 'active' && !CLOSED_STATUSES.includes(sub.status) && <DropdownMenuItem onClick={() => changeStatus(sub, 'active')}><PlayCircle className="h-3.5 w-3.5 mr-2" />Activate</DropdownMenuItem>}
                       {sub.status === 'active' && <DropdownMenuItem onClick={() => changeStatus(sub, 'suspended')}><PauseCircle className="h-3.5 w-3.5 mr-2" />Suspend</DropdownMenuItem>}
                       {sub.status !== 'cancelled' && <DropdownMenuItem onClick={() => changeStatus(sub, 'cancelled')} className="text-red-600 focus:text-red-600"><XCircle className="h-3.5 w-3.5 mr-2" />Cancel</DropdownMenuItem>}
                     </DropdownMenuContent>
@@ -338,6 +341,7 @@ export default function SubscriptionsPage() {
 
       <RecordPaymentDialog sub={payingSub} plans={plans} onClose={() => setPayingSub(null)}
         onSaved={payment => { const sub = payingSub; setPayingSub(null); refresh(); if (billing?.sub?.id === sub.id) viewPayments(sub); printReceiptPrompt(payment, sub.business_name); }} />
+      <FreeAccessDialog sub={giftingSub} plans={plans} onClose={() => setGiftingSub(null)} onSaved={() => { setGiftingSub(null); refresh(); }} />
       <ExtendTrialDialog sub={extendingSub} onClose={() => setExtendingSub(null)} onSaved={() => { setExtendingSub(null); refresh(); }} />
 
       {/* Edit Subscription Sheet */}

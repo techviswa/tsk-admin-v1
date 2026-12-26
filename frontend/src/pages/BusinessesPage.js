@@ -13,8 +13,15 @@ import { Table, TableSkeletonRows, TableBody, TableCell, TableHead, TableHeader,
 import { Sheet, SheetContent, SheetHeader, SheetTitle } from '@/components/ui/sheet';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
-import { Building2, Boxes, Gauge, MapPin, Plus, MoreHorizontal, Package, Pencil, RefreshCw, Settings, Shield, Trash2 } from 'lucide-react';
+import { Building2, Boxes, Gauge, KeyRound, MapPin, Plus, MoreHorizontal, Package, Pencil, RefreshCw, Settings, Shield, Trash2 } from 'lucide-react';
 import { planLabel } from '@/lib/wording';
+import ShopDetailsFields, { EMPTY_SHOP_DETAILS, filledShopDetails, shopDetailsFrom, shopDetailsProblem } from '@/components/ShopDetailsFields';
+import { CLOSED_STATUSES, OpenAccessDialog } from '@/components/subscriptions/OpenAccess';
+
+const CLOSED_LABELS = { pending_payment: 'Awaiting payment', expired: 'Plan ended', past_due: 'Payment overdue' };
+
+// Details typed while adding the restaurant, still waiting for its POS account (stored under the POS field names).
+const shopDetailsFromPending = pending => (pending ? Object.fromEntries(Object.entries(shopDetailsFrom(pending)).filter(([, value]) => value)) : {});
 
 const BUSINESS_TYPES = ['restaurant', 'cafe', 'retail', 'salon', 'pharmacy', 'supermarket', 'custom'];
 const PLANS = ['starter', 'pro', 'enterprise'];
@@ -32,6 +39,10 @@ export default function BusinessesPage() {
   const [sheetOpen, setSheetOpen] = useState(false);
   const [editing, setEditing] = useState(null);
   const [retryingId, setRetryingId] = useState('');
+  const [openingBiz, setOpeningBiz] = useState(null);
+  const [shop, setShop] = useState(EMPTY_SHOP_DETAILS);
+  const [savingShop, setSavingShop] = useState(false);
+  const canEditShop = hasPlatformPermission(user, 'businesses.write');
   const [retryBusiness, setRetryBusiness] = useState(null);
   const [retryForm, setRetryForm] = useState({ owner_name: '', owner_email: '', owner_password: '' });
   const [form, setForm] = useState({
@@ -65,7 +76,7 @@ export default function BusinessesPage() {
     });
     setSheetOpen(true);
   };
-  const openEdit = (biz) => { setEditing(biz); setForm({ name: biz.name, type: biz.type, plan: biz.plan, owner_name: '', owner_email: '', owner_password: '' }); setSheetOpen(true); };
+  const openEdit = (biz) => { setEditing(biz); setShop({ ...shopDetailsFrom(biz.pos_profile), ...shopDetailsFromPending(biz.pending_shop_details) }); setForm({ name: biz.name, type: biz.type, plan: biz.plan, owner_name: '', owner_email: '', owner_password: '' }); setSheetOpen(true); };
 
   const handleSubmit = async (e) => {
     e.preventDefault();
@@ -93,6 +104,20 @@ export default function BusinessesPage() {
     } finally {
       setSubmitting(false);
     }
+  };
+
+  const saveShopDetails = async () => {
+    const details = filledShopDetails(shop);
+    if (!Object.keys(details).length) { toast.error('Fill in at least one shop detail'); return; }
+    if (shopDetailsProblem(shop)) { toast.error(shopDetailsProblem(shop)); return; }
+    setSavingShop(true);
+    try {
+      const { data } = await api.put(`/businesses/${editing.id}/shop-details`, details);
+      toast.success(data.saved === 'pos' ? 'Shop details saved in the POS too.' : 'Shop details saved. They go to the POS as soon as its account is ready.');
+      if (data.pos_profile) setEditing(current => ({ ...current, pos_profile: data.pos_profile, pos_source_updated_at: data.pos_profile.updated_at }));
+      fetchBusinesses();
+    } catch (err) { toast.error(formatApiError(err)); }
+    finally { setSavingShop(false); }
   };
 
   const handleStatusChange = async (biz) => {
@@ -193,7 +218,17 @@ export default function BusinessesPage() {
                 </TableCell>
                 <TableCell className="text-zinc-600 capitalize py-3">{biz.type}</TableCell>
                 <TableCell className="py-3"><Badge variant="outline" className="text-xs">{planLabel(biz.plan)}</Badge></TableCell>
-                <TableCell className="py-3"><Badge className={`text-xs ${statusColor(biz.operational_ready === false ? 'pending' : biz.status)}`}>{biz.operational_ready === false && biz.status === 'active' ? 'Not ready' : ({ active: 'Active', suspended: 'Suspended', inactive: 'Inactive' }[biz.status] || biz.status)}</Badge></TableCell>
+                <TableCell className="py-3">
+                  {biz.status === 'active' && CLOSED_STATUSES.includes(biz.subscription_status) ? (
+                    <div className="space-y-1" data-testid={`business-closed-${biz.slug}`}>
+                      <Badge className="text-xs bg-amber-100 text-amber-800 border-amber-200">{CLOSED_LABELS[biz.subscription_status]}</Badge>
+                      <p className="text-xs text-zinc-600">{biz.subscription_status === 'expired' ? 'POS is read-only' : biz.subscription_status === 'past_due' ? 'POS still open' : 'POS closed'}</p>
+                      {canSetPlan && <Button variant="outline" size="sm" className="h-7 gap-1.5 border-amber-300 text-amber-900" onClick={() => setOpeningBiz(biz)} data-testid={`open-pos-${biz.slug}`}><KeyRound className="h-3.5 w-3.5" />Open the POS</Button>}
+                    </div>
+                  ) : (
+                    <Badge className={`text-xs ${statusColor(biz.operational_ready === false ? 'pending' : biz.status)}`}>{biz.operational_ready === false && biz.status === 'active' ? 'Not ready' : ({ active: 'Active', suspended: 'Suspended', inactive: 'Inactive' }[biz.status] || biz.status)}</Badge>
+                  )}
+                </TableCell>
                 <TableCell className="py-3">
                   <div className="space-y-1">
                     <Badge className={`text-xs ${posStatusColor(biz.pos_connection_state === 'setup_required' ? 'pending' : biz.pos_provisioning_status || (biz.pos_synced ? 'synced' : 'not_configured'))}`}>
@@ -230,14 +265,15 @@ export default function BusinessesPage() {
                     <DropdownMenuTrigger asChild>
                       <Button variant="ghost" size="icon" className="h-9 w-9" data-testid={`business-actions-${biz.slug}`}><MoreHorizontal className="h-4 w-4" /></Button>
                     </DropdownMenuTrigger>
-                    <DropdownMenuContent align="end" className="w-44">
+                    <DropdownMenuContent align="end" className="w-52">
                       <DropdownMenuItem onClick={() => openOperation(biz, '/modules')}><Boxes className="h-3.5 w-3.5 mr-2" />Modules</DropdownMenuItem>
                       <DropdownMenuItem onClick={() => openOperation(biz, '/users')}><Shield className="h-3.5 w-3.5 mr-2" />Users</DropdownMenuItem>
                       <DropdownMenuItem onClick={() => openOperation(biz, '/settings')}><Settings className="h-3.5 w-3.5 mr-2" />Settings</DropdownMenuItem>
                       {hasPlatformPermission(user, 'businesses.write') && (
                         <DropdownMenuItem onClick={() => openRetryProvision(biz)} disabled={retryingId === biz.id}><RefreshCw className="h-3.5 w-3.5 mr-2" />Retry POS Provision</DropdownMenuItem>
                       )}
-                      <DropdownMenuItem onClick={() => openEdit(biz)}><Pencil className="h-3.5 w-3.5 mr-2" />Edit</DropdownMenuItem>
+                      {canSetPlan && CLOSED_STATUSES.includes(biz.subscription_status) && <DropdownMenuItem onClick={() => setOpeningBiz(biz)}><KeyRound className="h-3.5 w-3.5 mr-2" />Open the POS</DropdownMenuItem>}
+                      <DropdownMenuItem onClick={() => openEdit(biz)}><Pencil className="h-3.5 w-3.5 mr-2" />Edit & shop details</DropdownMenuItem>
                       {canSuspend && <DropdownMenuItem onClick={() => handleStatusChange(biz)}><Shield className="h-3.5 w-3.5 mr-2" />{biz.status === 'suspended' ? 'Reactivate' : 'Suspend'}</DropdownMenuItem>}
                       {user?.role === 'platform_admin' && <DropdownMenuItem onClick={() => handleDelete(biz)} className="text-red-600 focus:text-red-600"><Trash2 className="h-3.5 w-3.5 mr-2" />Delete</DropdownMenuItem>}
                     </DropdownMenuContent>
@@ -258,16 +294,28 @@ export default function BusinessesPage() {
             <div className="space-y-2">
               <Label>Business Name</Label>
               <Input value={form.name} onChange={e => setForm({...form, name: e.target.value})} placeholder="e.g. My Restaurant" required data-testid="business-name-input" />
-              {editing?.pos_profile ? <div className="rounded-md border bg-slate-50 p-3 text-sm">
+            </div>
+            {editing && (canEditShop ? (
+              <div className="space-y-3 rounded-md border bg-slate-50 p-3" data-testid="shop-details-editor">
+                <div>
+                  <p className="text-sm font-medium">Shop details</p>
+                  <p className="text-xs text-slate-500">Printed on the restaurant's bills. Saved in the POS; the owner can also change them in POS Settings.</p>
+                </div>
+                <ShopDetailsFields value={shop} onChange={setShop} idPrefix="edit-shop" />
+                {editing.shop_details_error && <p className="text-xs text-red-700">The POS did not accept the details entered earlier: {editing.shop_details_error}</p>}
+                <Button type="button" variant="outline" disabled={savingShop} onClick={saveShopDetails} data-testid="save-shop-details">{savingShop ? 'Saving…' : 'Save shop details'}</Button>
+              </div>
+            ) : editing.pos_profile ? (
+              <div className="rounded-md border bg-slate-50 p-3 text-sm">
                 <p className="font-medium">Shop details from POS</p>
                 <dl className="mt-2 space-y-1 text-slate-600">
                   <div><dt className="inline font-medium">GST: </dt><dd className="inline">{editing.pos_profile.gst || 'Not provided'}</dd></div>
                   <div><dt className="inline font-medium">Phone: </dt><dd className="inline">{editing.pos_profile.phone || 'Not provided'}</dd></div>
                   <div><dt className="inline font-medium">Address: </dt><dd className="inline break-words">{editing.pos_profile.address || 'Not provided'}</dd></div>
                 </dl>
-                <p className="mt-2 text-xs text-slate-500">Update these shop details in POS Settings. Outlet contact details are managed separately.</p>
-              </div> : null}
-            </div>
+                <p className="mt-2 text-xs text-slate-500">Update these shop details in POS Settings.</p>
+              </div>
+            ) : null)}
             <div className="space-y-2">
               <Label>Business Type</Label>
               <Select value={form.type} onValueChange={v => setForm({...form, type: v})}>
@@ -314,6 +362,8 @@ export default function BusinessesPage() {
           </form>
         </SheetContent>
       </Sheet>
+
+      <OpenAccessDialog business={openingBiz} onClose={() => setOpeningBiz(null)} onChanged={() => { fetchBusinesses(); refreshBusinesses(); }} />
 
       <Sheet open={!!retryBusiness} onOpenChange={(open) => !open && setRetryBusiness(null)}>
         <SheetContent className="flex h-dvh flex-col overflow-hidden p-0 sm:max-w-md">
